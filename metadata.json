@@ -1,0 +1,6 @@
+{
+  "name": "CreateBio — AI Marriage Biodata Maker",
+  "description": "Your Story. Your Biodata. Beautifully Created. Create polished, culturally respectful marriage biodatas with 20+ customizable A4 templates and an AI writing assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

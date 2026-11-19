@@ -1,0 +1,28 @@
+<?php
+/**
+ * CreateBio (createbio.store) — Protected Backend Configuration
+ * Place this file OUTSIDE public_html (e.g. /home/u123456789/createbio-backend/config.php)
+ */
+
+return [
+    'app_url' => 'https://createbio.store',
+    'env' => 'production',
+
+    // Hostinger MySQL Credentials
+    'db_host' => '127.0.0.1',
+    'db_name' => 'u123456789_createbio',
+    'db_user' => 'u123456789_cbadmin',
+    'db_pass' => 'REPLACE_WITH_STRONG_MYSQL_PASSWORD',
+
+    // Google Gemini API Key (Server-side only — never expose to React frontend)
+    'gemini_api_key' => 'REPLACE_WITH_GEMINI_API_KEY',
+    'gemini_model' => 'gemini-4-hydrogen',
+
+    // Razorpay Credentials (Keep in Test Mode until merchant approval)
+    'razorpay_key_id' => 'rzp_test_REPLACE_ME',
+    'razorpay_key_secret' => 'REPLACE_WITH_RAZORPAY_SECRET',
+
+    // Session & CSRF Secrets
+    'session_name' => 'cb_session',
+    'session_lifetime' => 604800,
+];

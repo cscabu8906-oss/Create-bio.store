@@ -1,0 +1,110 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { useApp } from '../../context/AppContext';
+
+export const SiteFooter: React.FC = () => {
+  const { site } = useApp();
+
+  return (
+    <footer className="bg-[#FCF9F7] border-t border-[#EAE0E2] text-neutral-600 no-print">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-14">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-10">
+          <div className="space-y-3">
+            <Link to="/" className="font-display text-2xl font-bold text-[#650624] inline-block">
+              {site.siteName}
+            </Link>
+            <p className="text-sm text-neutral-600 leading-relaxed max-w-xs">{site.tagline}</p>
+            <p className="text-xs text-neutral-500">
+              Domain: createbio.store
+              <br />
+              Support: {site.supportEmail}
+            </p>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-900 mb-3">Platform</h3>
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <Link to="/templates" className="hover:text-[#A30D3B] transition-colors">
+                  Template Gallery
+                </Link>
+              </li>
+              <li>
+                <Link to="/create" className="hover:text-[#A30D3B] transition-colors">
+                  Biodata Builder
+                </Link>
+              </li>
+              <li>
+                <Link to="/ai-writer" className="hover:text-[#A30D3B] transition-colors">
+                  AI Biodata Writer
+                </Link>
+              </li>
+              <li>
+                <Link to="/pricing" className="hover:text-[#A30D3B] transition-colors">
+                  Plans &amp; Pricing
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-900 mb-3">Company</h3>
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <Link to="/about" className="hover:text-[#A30D3B] transition-colors">
+                  About Us
+                </Link>
+              </li>
+              <li>
+                <Link to="/faq" className="hover:text-[#A30D3B] transition-colors">
+                  Frequently Asked Questions
+                </Link>
+              </li>
+              <li>
+                <Link to="/contact" className="hover:text-[#A30D3B] transition-colors">
+                  Contact Us
+                </Link>
+              </li>
+              <li>
+                <Link to="/my-biodatas" className="hover:text-[#A30D3B] transition-colors">
+                  My Biodatas
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-900 mb-3">Legal &amp; Governance</h3>
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <Link to="/privacy-policy" className="hover:text-[#A30D3B] transition-colors">
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <Link to="/terms-and-conditions" className="hover:text-[#A30D3B] transition-colors">
+                  Terms &amp; Conditions
+                </Link>
+              </li>
+              <li>
+                <Link to="/refund-policy" className="hover:text-[#A30D3B] transition-colors">
+                  Refund Policy
+                </Link>
+              </li>
+              <li>
+                <Link to="/admin/login" className="hover:text-[#A30D3B] transition-colors">
+                  Admin Console
+                </Link>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="mt-12 pt-6 border-t border-[#EAE0E2] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
+          <p>&copy; {new Date().getFullYear()} CreateBio (createbio.store). All rights reserved.</p>
+          <p>Private marriage biodata crafting for families in India and worldwide.</p>
+        </div>
+      </div>
+    </footer>
+  );
+};

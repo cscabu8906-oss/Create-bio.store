@@ -1,0 +1,26 @@
+# CreateBio (createbio.store) — Hostinger Apache .htaccess
+RewriteEngine On
+
+# Force HTTPS in production
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# Security Headers
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+</IfModule>
+
+# Route /api/* requests to the PHP API entry point (kept outside public_html or inside protected api.php gateway)
+RewriteCond %{REQUEST_URI} ^/api/
+RewriteRule ^api/(.*)$ /api-gateway.php?route=$1 [QSA,L]
+
+# Serve existing static assets directly
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# React SPA History API fallback
+RewriteRule ^ /index.html [L]
