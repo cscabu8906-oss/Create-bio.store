@@ -3,14 +3,13 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { initDatabase } from './src/server/db';
 import apiRouter from './src/server/routes';
 import { BIODATA_TEMPLATES } from './src/data/templates';
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   initDatabase();
@@ -81,7 +80,11 @@ async function startServer() {
 
   app.use('/api', apiRouter);
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isProd =
+    process.env.NODE_ENV === 'production' || import.meta.url.endsWith('server.js');
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
