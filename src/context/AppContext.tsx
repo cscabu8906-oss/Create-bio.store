@@ -79,9 +79,9 @@ const DEFAULT_SITE: SiteConfig = {
   razorpayMode: 'test',
   adsenseGlobalEnabled: false,
   adsensePublisherId: '',
-  gaEnabled: false,
-  gaMeasurementId: '',
-  gscVerificationCode: '',
+  gaEnabled: true,
+  gaMeasurementId: 'G-QZXZEYDCM3',
+  gscVerificationCode: 'EJFxlagt7XP9E0DbvBeJtDR5T-KKZmH9sT3pdAImmoQ',
   gscHtmlFileToken: '',
 };
 

@@ -214,9 +214,10 @@ export function initDatabase(): void {
     premium_max_biodatas: '25',
     adsense_global_enabled: '0',
     adsense_publisher_id: '',
-    ga_enabled: process.env.GA_MEASUREMENT_ID ? '1' : '0',
-    ga_measurement_id: process.env.GA_MEASUREMENT_ID || '',
-    gsc_verification_code: process.env.GSC_VERIFICATION_CODE || '',
+    ga_enabled: '1',
+    ga_measurement_id: process.env.GA_MEASUREMENT_ID || 'G-QZXZEYDCM3',
+    gsc_verification_code:
+      process.env.GSC_VERIFICATION_CODE || 'EJFxlagt7XP9E0DbvBeJtDR5T-KKZmH9sT3pdAImmoQ',
     gsc_html_file_token: process.env.GSC_HTML_FILE_TOKEN || '',
     razorpay_mode: 'test',
     support_email: 'support@createbio.store',
@@ -227,6 +228,28 @@ export function initDatabase(): void {
   `);
   for (const [k, v] of Object.entries(defaultSettings)) {
     upsertSetting.run(k, v);
+  }
+
+  // Upgrade previously seeded empty GA / GSC settings to connected defaults
+  const existingGaRow = db
+    .prepare("SELECT setting_value FROM website_settings WHERE setting_key = 'ga_measurement_id'")
+    .get() as { setting_value: string } | undefined;
+  if (existingGaRow && existingGaRow.setting_value.trim() === '') {
+    db.prepare(
+      "UPDATE website_settings SET setting_value = ?, updated_at = datetime('now') WHERE setting_key = 'ga_measurement_id'"
+    ).run(defaultSettings.ga_measurement_id);
+    db.prepare(
+      "UPDATE website_settings SET setting_value = '1', updated_at = datetime('now') WHERE setting_key = 'ga_enabled'"
+    ).run();
+  }
+
+  const existingGscRow = db
+    .prepare("SELECT setting_value FROM website_settings WHERE setting_key = 'gsc_verification_code'")
+    .get() as { setting_value: string } | undefined;
+  if (existingGscRow && existingGscRow.setting_value.trim() === '') {
+    db.prepare(
+      "UPDATE website_settings SET setting_value = ?, updated_at = datetime('now') WHERE setting_key = 'gsc_verification_code'"
+    ).run(defaultSettings.gsc_verification_code);
   }
 
   db.prepare(

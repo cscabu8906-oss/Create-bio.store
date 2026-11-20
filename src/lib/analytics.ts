@@ -18,7 +18,7 @@ export function syncGscVerificationMeta(rawCode: string): void {
   let code = rawCode.trim();
   const match = /content\s*=\s*["']([^"']+)["']/i.exec(code);
   if (match) code = match[1].trim();
-  code = code.replace(/[^A-Za-z0-9._-]/g, '');
+  code = code.replace(/^google-site-verification=/i, '').replace(/[^A-Za-z0-9._-]/g, '');
 
   const existing = document.querySelector(
     'meta[name="google-site-verification"]'

@@ -260,12 +260,15 @@ router.get('/config', (_req, res) => {
       razorpayMode: s.razorpay_mode || 'test',
       adsenseGlobalEnabled: s.adsense_global_enabled === '1',
       adsensePublisherId: s.adsense_publisher_id || '',
-      gaEnabled: Boolean((s.ga_measurement_id || '').trim())
-        ? s.ga_enabled === '1'
-        : s.ga_enabled === '1' || Boolean((process.env.GA_MEASUREMENT_ID || '').trim()),
-      gaMeasurementId: s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || '',
+      gaEnabled:
+        s.ga_enabled !== undefined
+          ? s.ga_enabled === '1'
+          : true,
+      gaMeasurementId: s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || 'G-QZXZEYDCM3',
       gscVerificationCode:
-        s.gsc_verification_code || process.env.GSC_VERIFICATION_CODE || '',
+        s.gsc_verification_code ||
+        process.env.GSC_VERIFICATION_CODE ||
+        'EJFxlagt7XP9E0DbvBeJtDR5T-KKZmH9sT3pdAImmoQ',
       gscHtmlFileToken:
         s.gsc_html_file_token || process.env.GSC_HTML_FILE_TOKEN || '',
     },
@@ -1192,7 +1195,7 @@ router.put('/admin/settings', verifyCsrf, requireAdmin, (req, res) => {
     if (k === 'gsc_verification_code' && val) {
       const metaMatch = /content\s*=\s*["']([^"']+)["']/i.exec(val);
       if (metaMatch) val = metaMatch[1].trim();
-      val = val.replace(/[^A-Za-z0-9._-]/g, '');
+      val = val.replace(/^google-site-verification=/i, '').replace(/[^A-Za-z0-9._-]/g, '');
     }
     if (k === 'gsc_html_file_token' && val) {
       val = val.replace(/^.*\/+/, '').replace(/^google/i, '').replace(/\.html$/i, '');

@@ -17,6 +17,8 @@ export const GoogleIntegrations: React.FC = () => {
     syncGscVerificationMeta(site.gscVerificationCode || '');
   }, [site.gscVerificationCode]);
 
+  const initialHandledRef = useRef(false);
+
   useEffect(() => {
     if (!site.gaEnabled || !site.gaMeasurementId) return;
     if (location.pathname.startsWith('/admin')) return;
@@ -26,6 +28,14 @@ export const GoogleIntegrations: React.FC = () => {
 
     const fullPath = `${location.pathname}${location.search}`;
     const key = `${gaId}:${fullPath}`;
+
+    if (!initialHandledRef.current && window.__CB_GA_SERVER_ID === gaId) {
+      initialHandledRef.current = true;
+      lastTrackedRef.current = key;
+      return;
+    }
+    initialHandledRef.current = true;
+
     if (lastTrackedRef.current === key) return;
     lastTrackedRef.current = key;
 

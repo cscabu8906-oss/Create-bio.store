@@ -586,20 +586,21 @@ async function startServer() {
 
   const getGoogleIntegrationsConfig = () => {
     const s = getSettingsMap();
-    const rawGaId = (s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || '')
+    const rawGaId = (s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || 'G-QZXZEYDCM3')
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9-]/g, '');
     const gaId = /^(G|GT|AW)-[A-Z0-9]{4,20}$/.test(rawGaId) ? rawGaId : '';
-    const hasDbGaId = Boolean((s.ga_measurement_id || '').trim());
-    const gaEnabled = hasDbGaId
-      ? s.ga_enabled === '1'
-      : s.ga_enabled === '1' || Boolean((process.env.GA_MEASUREMENT_ID || '').trim());
+    const gaEnabled = s.ga_enabled !== undefined ? s.ga_enabled === '1' : true;
 
-    let gscCode = (s.gsc_verification_code || process.env.GSC_VERIFICATION_CODE || '').trim();
+    let gscCode = (
+      s.gsc_verification_code ||
+      process.env.GSC_VERIFICATION_CODE ||
+      'EJFxlagt7XP9E0DbvBeJtDR5T-KKZmH9sT3pdAImmoQ'
+    ).trim();
     const metaMatch = /content\s*=\s*["']([^"']+)["']/i.exec(gscCode);
     if (metaMatch) gscCode = metaMatch[1].trim();
-    gscCode = gscCode.replace(/[^A-Za-z0-9._-]/g, '');
+    gscCode = gscCode.replace(/^google-site-verification=/i, '').replace(/[^A-Za-z0-9._-]/g, '');
 
     const rawFileToken = (s.gsc_html_file_token || process.env.GSC_HTML_FILE_TOKEN || '')
       .trim()
@@ -621,8 +622,8 @@ async function startServer() {
 
     if (gaEnabled && gaId && !html.includes(`data-ga-id="${gaId}"`)) {
       snippets.push(
-        `<script>window.__CB_GA_SERVER_ID="${gaId}";window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}',{send_page_view:false});</script>`,
-        `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}" data-ga-id="${gaId}"></script>`
+        `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}" data-ga-id="${gaId}"></script>`,
+        `<script>window.__CB_GA_SERVER_ID="${gaId}";window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');</script>`
       );
     }
 
