@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FileText, LogOut, Plus, Trash2 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { Clock, FileText, LogOut, Plus, Trash2 } from 'lucide-react';
+import { formatSessionCountdown, useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
 import type { BiodataRecord } from '../types/biodata';
@@ -17,7 +17,15 @@ interface PaymentRecord {
 }
 
 export const DashboardPage: React.FC = () => {
-  const { user, authLoading, pricing, logoutUser, refreshUser } = useApp();
+  const {
+    user,
+    authLoading,
+    pricing,
+    logoutUser,
+    refreshUser,
+    userSecondsLeft,
+    keepUserSessionAlive,
+  } = useApp();
   const navigate = useNavigate();
   const [biodatas, setBiodatas] = useState<BiodataRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -82,6 +90,21 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {userSecondsLeft !== null && (
+            <button
+              type="button"
+              onClick={() => keepUserSessionAlive()}
+              title="Click to reset the 10-minute inactivity timer"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border text-xs font-medium tabular-nums transition-colors ${
+                userSecondsLeft <= 120
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-[#EAE0E2] bg-[#FCF9F7] text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-[#A30D3B]" />
+              Auto-logout: {formatSessionCountdown(userSecondsLeft)}
+            </button>
+          )}
           <Link
             to="/create"
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-sm font-medium"

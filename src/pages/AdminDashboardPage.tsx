@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   BarChart3,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -17,7 +18,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { formatSessionCountdown, useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
 
@@ -100,7 +101,14 @@ type AdminTab =
   | 'messages';
 
 export const AdminDashboardPage: React.FC = () => {
-  const { admin, authLoading, logoutAdmin, refreshConfig } = useApp();
+  const {
+    admin,
+    authLoading,
+    logoutAdmin,
+    refreshConfig,
+    adminSecondsLeft,
+    keepAdminSessionAlive,
+  } = useApp();
   const navigate = useNavigate();
 
   const [data, setData] = useState<AdminDashboardData | null>(null);
@@ -444,16 +452,33 @@ export const AdminDashboardPage: React.FC = () => {
             {admin.name}
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={async () => {
-            await logoutAdmin();
-            navigate('/');
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#EAE0E2] text-sm font-medium hover:bg-[#FCF9F7]"
-        >
-          <LogOut className="w-4 h-4" /> Sign Out
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {adminSecondsLeft !== null && (
+            <button
+              type="button"
+              onClick={() => keepAdminSessionAlive()}
+              title="Click to reset the 10-minute admin inactivity timer"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border text-xs font-medium tabular-nums transition-colors ${
+                adminSecondsLeft <= 120
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-[#EAE0E2] bg-[#FCF9F7] text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-[#650624]" />
+              Auto-logout: {formatSessionCountdown(adminSecondsLeft)}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={async () => {
+              await logoutAdmin();
+              navigate('/');
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#EAE0E2] text-sm font-medium hover:bg-[#FCF9F7]"
+          >
+            <LogOut className="w-4 h-4" /> Sign Out
+          </button>
+        </div>
       </div>
 
       {notice && (

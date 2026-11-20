@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Clock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
 
 export const LoginPage: React.FC = () => {
-  const { refreshUser } = useApp();
+  const { refreshUser, userTimedOut, clearUserTimeoutNotice } = useApp();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const timedOutParam = searchParams.get('timeout') === '1';
 
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>('login');
   const [email, setEmail] = useState('');
@@ -17,9 +20,18 @@ export const LoginPage: React.FC = () => {
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (timedOutParam || userTimedOut) {
+      setInfo(
+        'Your session automatically logged out after 10 minutes of inactivity. Please sign in again.'
+      );
+    }
+  }, [timedOutParam, userTimedOut]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    clearUserTimeoutNotice();
     setLoading(true);
     try {
       await apiRequest('/api/auth/login', {
@@ -235,12 +247,18 @@ export const LoginPage: React.FC = () => {
           </form>
         )}
 
-        <p className="text-center text-xs text-neutral-600 pt-2 border-t border-[#EAE0E2]">
-          New to CreateBio?{' '}
-          <Link to="/register" className="font-semibold text-[#A30D3B] hover:underline">
-            Create a Free Account
-          </Link>
-        </p>
+        <div className="pt-2 border-t border-[#EAE0E2] space-y-2 text-center text-xs text-neutral-600">
+          <p className="inline-flex items-center justify-center gap-1.5 text-[11px] text-neutral-500">
+            <Clock className="w-3.5 h-3.5 text-[#A30D3B]" />
+            Security: sessions automatically log out after 10 minutes of inactivity.
+          </p>
+          <p>
+            New to CreateBio?{' '}
+            <Link to="/register" className="font-semibold text-[#A30D3B] hover:underline">
+              Create a Free Account
+            </Link>
+          </p>
+        </div>
       </div>
     </div>
   );

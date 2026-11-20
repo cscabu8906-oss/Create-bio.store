@@ -107,6 +107,14 @@ export async function apiRequest<T>(
       await getCsrfToken(true);
       return apiRequest<T>(path, options, false);
     }
+    if (res.status === 401 && payload?.sessionExpired === true && typeof window !== 'undefined') {
+      const scope = path.startsWith('/api/admin') ? 'admin' : 'user';
+      window.dispatchEvent(
+        new CustomEvent('cb:session-expired', {
+          detail: { scope, message: errorMsg },
+        })
+      );
+    }
     throw new Error(errorMsg || formatProxyError(res.status));
   }
   return payload as T;

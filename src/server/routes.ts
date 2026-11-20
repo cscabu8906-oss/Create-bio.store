@@ -10,6 +10,9 @@ const router = express.Router();
 const SESSION_COOKIE = 'cb_session';
 const ADMIN_COOKIE = 'cb_admin_session';
 const CSRF_COOKIE = 'cb_csrf';
+const SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const SESSION_TIMEOUT_SECONDS = 10 * 60;
+const CSRF_COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Simple in-memory rate limiter
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -81,14 +84,14 @@ function isRequestHttps(req: Request): boolean {
   return req.secure || proto.includes('https') || (process.env.APP_URL || '').startsWith('https://');
 }
 
-function getCookieOptions(req: Request, httpOnly: boolean) {
+function getCookieOptions(req: Request, httpOnly: boolean, maxAgeMs = SESSION_TIMEOUT_MS) {
   const isHttps = isRequestHttps(req);
   return {
     httpOnly,
     sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
     secure: isHttps,
     path: '/',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge: maxAgeMs,
   };
 }
 
@@ -98,7 +101,7 @@ function getOrCreateCsrfToken(req: Request, res: Response): string {
     return existing;
   }
   const token = createSignedCsrfToken();
-  res.cookie(CSRF_COOKIE, token, getCookieOptions(req, false));
+  res.cookie(CSRF_COOKIE, token, getCookieOptions(req, false, CSRF_COOKIE_MAX_AGE_MS));
   return token;
 }
 
@@ -137,29 +140,55 @@ interface AuthedRequest extends Request {
     consent_given: number;
     created_at: string;
   };
+  userSessionId?: string;
+  userSessionExpiresAt?: string;
+  userSessionExpired?: boolean;
   authAdmin?: {
     id: number;
     name: string;
     email: string;
     role: string;
   };
+  adminSessionId?: string;
+  adminSessionExpiresAt?: string;
 }
 
-function createSession(subjectId: number, subjectType: 'user' | 'admin', req: Request, res: Response) {
+function createSession(
+  subjectId: number,
+  subjectType: 'user' | 'admin',
+  req: Request,
+  res: Response
+): string {
+  const nowIso = new Date().toISOString();
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
+
   const sessionId = crypto.randomBytes(32).toString('hex');
   const csrfToken = createSignedCsrfToken();
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + SESSION_TIMEOUT_MS).toISOString();
 
   db.prepare(
     'INSERT INTO sessions (id, subject_id, subject_type, csrf_token, expires_at) VALUES (?, ?, ?, ?, ?)'
   ).run(sessionId, subjectId, subjectType, csrfToken, expiresAt);
 
   const cookieName = subjectType === 'admin' ? ADMIN_COOKIE : SESSION_COOKIE;
-  res.cookie(cookieName, sessionId, getCookieOptions(req, true));
-  res.cookie(CSRF_COOKIE, csrfToken, getCookieOptions(req, false));
+  res.cookie(cookieName, sessionId, getCookieOptions(req, true, SESSION_TIMEOUT_MS));
+  res.cookie(CSRF_COOKIE, csrfToken, getCookieOptions(req, false, CSRF_COOKIE_MAX_AGE_MS));
+  return expiresAt;
 }
 
-function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
+function refreshSessionExpiry(
+  sessionId: string,
+  cookieName: string,
+  req: Request,
+  res: Response
+): string {
+  const expiresAt = new Date(Date.now() + SESSION_TIMEOUT_MS).toISOString();
+  db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(expiresAt, sessionId);
+  res.cookie(cookieName, sessionId, getCookieOptions(req, true, SESSION_TIMEOUT_MS));
+  return expiresAt;
+}
+
+function attachUser(req: AuthedRequest, res: Response, next: NextFunction) {
   const sid = req.cookies?.[SESSION_COOKIE];
   if (sid) {
     const sess = db
@@ -167,14 +196,23 @@ function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
         `SELECT subject_id, expires_at FROM sessions WHERE id = ? AND subject_type = 'user'`
       )
       .get(sid) as { subject_id: number; expires_at: string } | undefined;
-    if (sess && new Date(sess.expires_at).getTime() > Date.now()) {
-      const user = db
-        .prepare(
-          'SELECT id, name, email, plan, ai_credits_used, consent_given, created_at FROM users WHERE id = ?'
-        )
-        .get(sess.subject_id) as AuthedRequest['authUser'] | undefined;
-      if (user) {
-        req.authUser = user;
+    if (sess) {
+      if (new Date(sess.expires_at).getTime() > Date.now()) {
+        const user = db
+          .prepare(
+            'SELECT id, name, email, plan, ai_credits_used, consent_given, created_at FROM users WHERE id = ?'
+          )
+          .get(sess.subject_id) as AuthedRequest['authUser'] | undefined;
+        if (user) {
+          req.authUser = user;
+          req.userSessionId = sid;
+          req.userSessionExpiresAt = sess.expires_at;
+        }
+      } else {
+        db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
+        const opts = getCookieOptions(req, true, SESSION_TIMEOUT_MS);
+        res.clearCookie(SESSION_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
+        req.userSessionExpired = true;
       }
     }
   }
@@ -183,6 +221,12 @@ function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
 
 function requireUser(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.authUser) {
+    if (req.userSessionExpired) {
+      return res.status(401).json({
+        error: 'Your session expired after 10 minutes of inactivity. Please sign in again.',
+        sessionExpired: true,
+      });
+    }
     return res.status(401).json({ error: 'Authentication required. Please sign in.' });
   }
   return next();
@@ -198,8 +242,17 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
       `SELECT subject_id, expires_at FROM sessions WHERE id = ? AND subject_type = 'admin'`
     )
     .get(sid) as { subject_id: number; expires_at: string } | undefined;
-  if (!sess || new Date(sess.expires_at).getTime() <= Date.now()) {
+  if (!sess) {
     return res.status(401).json({ error: 'Administrator session expired.' });
+  }
+  if (new Date(sess.expires_at).getTime() <= Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
+    const opts = getCookieOptions(req, true, SESSION_TIMEOUT_MS);
+    res.clearCookie(ADMIN_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
+    return res.status(401).json({
+      error: 'Administrator session expired after 10 minutes of inactivity. Please sign in again.',
+      sessionExpired: true,
+    });
   }
   const admin = db
     .prepare('SELECT id, name, email, role FROM admin_users WHERE id = ?')
@@ -208,6 +261,8 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
     return res.status(403).json({ error: 'Access denied.' });
   }
   req.authAdmin = admin;
+  req.adminSessionId = sid;
+  req.adminSessionExpiresAt = sess.expires_at;
   return next();
 }
 
@@ -332,7 +387,12 @@ router.post('/contact', rateLimit('contact', 8, 10 * 60 * 1000), verifyCsrf, (re
 // User Auth
 router.get('/auth/me', (req: AuthedRequest, res) => {
   if (!req.authUser) {
-    return res.json({ user: null });
+    return res.json({
+      user: null,
+      sessionExpiresAt: null,
+      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionExpired: Boolean(req.userSessionExpired),
+    });
   }
   const s = getSettingsMap();
   const limit =
@@ -350,6 +410,21 @@ router.get('/auth/me', (req: AuthedRequest, res) => {
       consent_given: Boolean(req.authUser.consent_given),
       created_at: req.authUser.created_at,
     },
+    sessionExpiresAt: req.userSessionExpiresAt || null,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+    sessionExpired: false,
+  });
+});
+
+router.post('/auth/session-ping', verifyCsrf, requireUser, (req: AuthedRequest, res) => {
+  if (!req.userSessionId) {
+    return res.status(401).json({ error: 'Authentication required.', sessionExpired: true });
+  }
+  const expiresAt = refreshSessionExpiry(req.userSessionId, SESSION_COOKIE, req, res);
+  return res.json({
+    ok: true,
+    sessionExpiresAt: expiresAt,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
   });
 });
 
@@ -382,7 +457,7 @@ router.post('/auth/register', rateLimit('auth', 20, 15 * 60 * 1000), verifyCsrf,
     .run(String(name).trim().slice(0, 120), normalizedEmail, hash, 'free', 1);
 
   const userId = Number(result.lastInsertRowid);
-  createSession(userId, 'user', req, res);
+  const sessionExpiresAt = createSession(userId, 'user', req, res);
   const s = getSettingsMap();
   return res.status(201).json({
     user: {
@@ -395,6 +470,8 @@ router.post('/auth/register', rateLimit('auth', 20, 15 * 60 * 1000), verifyCsrf,
       consent_given: true,
       created_at: new Date().toISOString(),
     },
+    sessionExpiresAt,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
   });
 });
 
@@ -428,7 +505,7 @@ router.post('/auth/login', rateLimit('auth', 25, 15 * 60 * 1000), verifyCsrf, as
   if (!ok) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
-  createSession(row.id, 'user', req, res);
+  const sessionExpiresAt = createSession(row.id, 'user', req, res);
   const s = getSettingsMap();
   const limit =
     row.plan === 'premium' ? Number(s.premium_ai_limit || 100) : Number(s.free_ai_limit || 5);
@@ -443,6 +520,8 @@ router.post('/auth/login', rateLimit('auth', 25, 15 * 60 * 1000), verifyCsrf, as
       consent_given: Boolean(row.consent_given),
       created_at: row.created_at,
     },
+    sessionExpiresAt,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
   });
 });
 
@@ -1003,7 +1082,7 @@ router.post('/admin/bootstrap', rateLimit('admin', 10, 15 * 60 * 1000), verifyCs
     .run(String(name).trim(), String(email).trim().toLowerCase(), hash, 'super_admin');
 
   const adminId = Number(result.lastInsertRowid);
-  createSession(adminId, 'admin', req, res);
+  const sessionExpiresAt = createSession(adminId, 'admin', req, res);
   return res.status(201).json({
     admin: {
       id: adminId,
@@ -1011,6 +1090,8 @@ router.post('/admin/bootstrap', rateLimit('admin', 10, 15 * 60 * 1000), verifyCs
       email: String(email).trim().toLowerCase(),
       role: 'super_admin',
     },
+    sessionExpiresAt,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
   });
 });
 
@@ -1031,9 +1112,11 @@ router.post('/admin/login', rateLimit('admin', 15, 15 * 60 * 1000), verifyCsrf, 
   if (!ok) {
     return res.status(401).json({ error: 'Invalid administrator credentials.' });
   }
-  createSession(admin.id, 'admin', req, res);
+  const sessionExpiresAt = createSession(admin.id, 'admin', req, res);
   return res.json({
     admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
+    sessionExpiresAt,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
   });
 });
 
@@ -1048,7 +1131,23 @@ router.post('/admin/logout', verifyCsrf, (req, res) => {
 });
 
 router.get('/admin/me', requireAdmin, (req: AuthedRequest, res) => {
-  res.json({ admin: req.authAdmin });
+  res.json({
+    admin: req.authAdmin,
+    sessionExpiresAt: req.adminSessionExpiresAt || null,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+  });
+});
+
+router.post('/admin/session-ping', verifyCsrf, requireAdmin, (req: AuthedRequest, res) => {
+  if (!req.adminSessionId) {
+    return res.status(401).json({ error: 'Administrator session expired.', sessionExpired: true });
+  }
+  const expiresAt = refreshSessionExpiry(req.adminSessionId, ADMIN_COOKIE, req, res);
+  return res.json({
+    ok: true,
+    sessionExpiresAt: expiresAt,
+    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+  });
 });
 
 // Admin Dashboard & Management APIs

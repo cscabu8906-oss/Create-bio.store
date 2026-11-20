@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Download, Edit3, Plus, Trash2 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { Clock, Download, Edit3, Plus, Trash2 } from 'lucide-react';
+import { formatSessionCountdown, useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { exportBiodataToPdf } from '../lib/pdfExport';
 import { SeoHead } from '../components/layout/SeoHead';
@@ -10,7 +10,7 @@ import { JobBiodataRenderer } from '../components/biodata/JobBiodataRenderer';
 import type { BiodataRecord } from '../types/biodata';
 
 export const MyBiodatasPage: React.FC = () => {
-  const { user, authLoading, templates } = useApp();
+  const { user, authLoading, templates, userSecondsLeft, keepUserSessionAlive } = useApp();
   const navigate = useNavigate();
   const [items, setItems] = useState<BiodataRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,12 +82,29 @@ export const MyBiodatasPage: React.FC = () => {
             Private to your account. Edit details anytime or export a fresh A4 PDF.
           </p>
         </div>
-        <Link
-          to="/create"
-          className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-sm font-medium"
-        >
-          <Plus className="w-4 h-4" /> New Biodata
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          {userSecondsLeft !== null && (
+            <button
+              type="button"
+              onClick={() => keepUserSessionAlive()}
+              title="Click to reset the 10-minute inactivity timer"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border text-xs font-medium tabular-nums transition-colors ${
+                userSecondsLeft <= 120
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-[#EAE0E2] bg-[#FCF9F7] text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-[#A30D3B]" />
+              Auto-logout: {formatSessionCountdown(userSecondsLeft)}
+            </button>
+          )}
+          <Link
+            to="/create"
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-sm font-medium"
+          >
+            <Plus className="w-4 h-4" /> New Biodata
+          </Link>
+        </div>
       </div>
 
       {error && (

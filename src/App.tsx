@@ -1,6 +1,7 @@
-import React from 'react';
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
-import { AppProvider } from './context/AppContext';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Clock, X } from 'lucide-react';
+import { AppProvider, formatSessionCountdown, useApp } from './context/AppContext';
 import { SiteHeader } from './components/layout/SiteHeader';
 import { SiteFooter } from './components/layout/SiteFooter';
 import { GoogleIntegrations } from './components/layout/GoogleIntegrations';
@@ -39,6 +40,151 @@ const NotFoundPage: React.FC = () => (
   </div>
 );
 
+const SessionGuard: React.FC = () => {
+  const {
+    user,
+    admin,
+    authLoading,
+    userSecondsLeft,
+    adminSecondsLeft,
+    userTimedOut,
+    adminTimedOut,
+    clearUserTimeoutNotice,
+    keepUserSessionAlive,
+    keepAdminSessionAlive,
+  } = useApp();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const isAdminPanelRoute = location.pathname === '/admin';
+  const isUserProtectedRoute =
+    location.pathname.startsWith('/dashboard') ||
+    location.pathname.startsWith('/my-biodatas') ||
+    location.pathname.startsWith('/edit-biodata');
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (isAdminPanelRoute && !admin) {
+      navigate(adminTimedOut ? '/admin/login?timeout=1' : '/admin/login', { replace: true });
+      return;
+    }
+    if (isUserProtectedRoute && !user) {
+      navigate(userTimedOut ? '/login?timeout=1' : '/login', { replace: true });
+    }
+  }, [
+    authLoading,
+    isAdminPanelRoute,
+    isUserProtectedRoute,
+    admin,
+    user,
+    adminTimedOut,
+    userTimedOut,
+    navigate,
+  ]);
+
+  const showAdminLowWarning =
+    Boolean(admin) &&
+    isAdminPanelRoute &&
+    adminSecondsLeft !== null &&
+    adminSecondsLeft > 0 &&
+    adminSecondsLeft <= 120;
+
+  const showUserLowWarning =
+    Boolean(user) &&
+    !isAdminPanelRoute &&
+    userSecondsLeft !== null &&
+    userSecondsLeft > 0 &&
+    userSecondsLeft <= 120;
+
+  const showPublicTimeoutNotice =
+    !user &&
+    userTimedOut &&
+    !isUserProtectedRoute &&
+    !isAdminPanelRoute &&
+    location.pathname !== '/login' &&
+    location.pathname !== '/admin/login';
+
+  if (!showAdminLowWarning && !showUserLowWarning && !showPublicTimeoutNotice) {
+    return null;
+  }
+
+  if (showAdminLowWarning) {
+    return (
+      <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2.5 text-xs no-print">
+        <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <Clock className="w-3.5 h-3.5 text-amber-700" />
+            Admin session will automatically log out in{' '}
+            <strong className="font-mono tabular-nums">
+              {formatSessionCountdown(adminSecondsLeft)}
+            </strong>{' '}
+            due to inactivity.
+          </span>
+          <button
+            type="button"
+            onClick={() => keepAdminSessionAlive()}
+            className="px-3 py-1 rounded-md bg-amber-900 text-white font-semibold hover:bg-amber-800"
+          >
+            Stay Signed In (Reset 10m)
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (showUserLowWarning) {
+    return (
+      <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2.5 text-xs no-print">
+        <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <Clock className="w-3.5 h-3.5 text-amber-700" />
+            Your session will automatically log out in{' '}
+            <strong className="font-mono tabular-nums">
+              {formatSessionCountdown(userSecondsLeft)}
+            </strong>{' '}
+            due to inactivity.
+          </span>
+          <button
+            type="button"
+            onClick={() => keepUserSessionAlive()}
+            className="px-3 py-1 rounded-md bg-[#A30D3B] text-white font-semibold hover:bg-[#650624]"
+          >
+            Stay Signed In (Reset 10m)
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-[#FDF2F5] border-b border-[#EAE0E2] text-[#650624] px-4 py-2.5 text-xs no-print">
+      <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
+        <span className="inline-flex items-center gap-2 font-medium">
+          <Clock className="w-3.5 h-3.5" />
+          You were automatically logged out after 10 minutes of inactivity.
+        </span>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/login"
+            onClick={() => clearUserTimeoutNotice()}
+            className="px-3 py-1 rounded-md bg-[#A30D3B] text-white font-semibold hover:bg-[#650624]"
+          >
+            Sign In Again
+          </Link>
+          <button
+            type="button"
+            onClick={() => clearUserTimeoutNotice()}
+            aria-label="Dismiss logout notice"
+            className="p-1 text-neutral-500 hover:text-neutral-800"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -46,6 +192,7 @@ export default function App() {
         <GoogleIntegrations />
         <div className="min-h-screen flex flex-col bg-white text-neutral-900">
           <SiteHeader />
+          <SessionGuard />
           <main className="flex-1">
             <Routes>
               <Route path="/" element={<HomePage />} />

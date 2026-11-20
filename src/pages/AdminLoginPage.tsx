@@ -1,20 +1,31 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Shield } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Clock, Shield } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
 
 export const AdminLoginPage: React.FC = () => {
-  const { admin, refreshAdmin } = useApp();
+  const { admin, refreshAdmin, adminTimedOut, clearAdminTimeoutNotice } = useApp();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const timedOutParam = searchParams.get('timeout') === '1';
 
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [timeoutNotice, setTimeoutNotice] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (timedOutParam || adminTimedOut) {
+      setTimeoutNotice(
+        'Administrator session automatically logged out after 10 minutes of inactivity. Please sign in again.'
+      );
+    }
+  }, [timedOutParam, adminTimedOut]);
 
   useEffect(() => {
     if (admin) {
@@ -29,6 +40,7 @@ export const AdminLoginPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    clearAdminTimeoutNotice();
     setLoading(true);
     try {
       if (needsSetup) {
@@ -72,6 +84,12 @@ export const AdminLoginPage: React.FC = () => {
             ? 'No administrator account exists yet. Create the primary super-admin account now using a strong password (minimum 10 characters). This setup locks permanently once completed.'
             : 'Restricted governance portal for authorized CreateBio administrators.'}
         </p>
+
+        {timeoutNotice && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950">
+            {timeoutNotice}
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
@@ -132,6 +150,10 @@ export const AdminLoginPage: React.FC = () => {
                 ? 'Create Super Admin & Enter Console'
                 : 'Sign In to Admin Console'}
             </button>
+            <p className="flex items-center justify-center gap-1.5 pt-2 border-t border-[#EAE0E2] text-[11px] text-neutral-500">
+              <Clock className="w-3.5 h-3.5 text-[#650624]" />
+              Admin sessions automatically log out after 10 minutes of inactivity.
+            </p>
           </form>
         )}
       </div>
