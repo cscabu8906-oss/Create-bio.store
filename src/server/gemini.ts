@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { AiLanguage, AiStyleTone, AiTaskType, BiodataContent } from '../types/biodata';
 
 let cachedClient: GoogleGenAI | null = null;
@@ -23,9 +23,9 @@ function getAiClient(): GoogleGenAI {
 
 const TASK_INSTRUCTIONS: Record<AiTaskType, string> = {
   about_me:
-    'Write a cohesive, warm, and dignified "About Me" paragraph for a marriage biodata based strictly on the provided profile fields.',
+    'Write a cohesive, warm, and dignified "About Me" paragraph for a biodata based strictly on the provided profile fields or notes.',
   rewrite_elegant:
-    'Rewrite the provided user notes or draft text into refined, graceful marriage biodata prose without changing or adding any personal facts.',
+    'Rewrite the provided user notes or draft text into refined, graceful biodata prose without changing or adding any personal facts.',
   family_intro:
     'Compose a respectful, well-structured family introduction paragraph highlighting parents, siblings, values, and hometown using only the provided family details.',
   education_career:
@@ -35,7 +35,7 @@ const TASK_INSTRUCTIONS: Record<AiTaskType, string> = {
   grammar_fix:
     'Correct grammar, spelling, punctuation, and sentence flow in the provided text while preserving the exact meaning and facts.',
   professional_tone:
-    'Convert the provided casual notes into clear, articulate, and dignified formal language suitable for a family marriage biodata.',
+    'Convert the provided casual notes into clear, articulate, and dignified formal language suitable for a personal or family biodata.',
   intro_variants:
     'Provide two clearly labeled options using ONLY the provided facts: 1) Short Introduction (2-3 crisp sentences) and 2) Detailed Introduction (a warm 5-6 sentence narrative).',
 };
@@ -46,6 +46,58 @@ export interface AiGenerateRequest {
   language: AiLanguage;
   sourceText?: string;
   biodataContext?: Partial<BiodataContent>;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientCapacityError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw.includes('503') ||
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('high demand') ||
+    raw.includes('429') ||
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.includes('500') ||
+    raw.includes('INTERNAL')
+  );
+}
+
+function formatFriendlyAiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+
+  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
+    return 'The server Gemini API key is missing or invalid. Please check Settings > Secrets.';
+  }
+  if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
+    return 'The AI writing service is temporarily experiencing high traffic. Please wait a few seconds and click Generate Draft again.';
+  }
+  if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+    return 'AI rate limit temporarily reached. Please wait a moment before trying again.';
+  }
+
+  // Try extracting clean message if upstream returned JSON
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: string } };
+    if (parsed?.error?.message) {
+      return parsed.error.message;
+    }
+  } catch {
+    // not JSON
+  }
+
+  return raw || 'Unable to generate biodata copy right now.';
+}
+
+function hasAnyContextValues(ctx: Partial<BiodataContent>): boolean {
+  const sections = [ctx.personal, ctx.educationCareer, ctx.family, ctx.lifestyle, ctx.contact];
+  return sections.some(
+    (section) =>
+      section &&
+      Object.values(section).some((v) => typeof v === 'string' && v.trim().length > 0)
+  );
 }
 
 export async function generateBiodataCopy(req: AiGenerateRequest): Promise<string> {
@@ -63,8 +115,14 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
       }
     : {};
 
+  if (!req.sourceText?.trim() && !hasAnyContextValues(cleanContext)) {
+    throw new Error(
+      'Please enter some draft notes or fill in profile details in the builder before generating.'
+    );
+  }
+
   const systemInstruction = [
-    'You are an expert matrimonial biodata editor helping families and individuals write graceful, honest, culturally respectful marriage biodata text.',
+    'You are an expert biodata editor helping individuals and families write graceful, honest, culturally respectful personal, career, and family biodata text.',
     'STRICT NON-FABRICATION RULE: Never invent, guess, or embellish facts (such as degrees, income, height, religion, caste, family occupations, hobbies, or cities) that are not explicitly present in the provided JSON context or source text.',
     'If a detail is missing or empty, simply omit it smoothly without mentioning placeholders like "[Insert X]".',
     `Target Language: ${req.language}. Write the entire output naturally in ${req.language} (using authentic Bengali script for Bengali, Devanagari script for Hindi, or natural English for English).`,
@@ -75,24 +133,48 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
   const prompt = [
     `Task: ${taskDesc}`,
     req.sourceText?.trim() ? `User Draft / Notes:\n${req.sourceText.trim()}` : '',
-    Object.keys(cleanContext).length > 0
+    hasAnyContextValues(cleanContext)
       ? `Verified Profile Facts (JSON):\n${JSON.stringify(cleanContext, null, 2)}`
       : '',
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction,
-    },
-  });
+  const attempts: Array<{ model: string; useLowThinking: boolean; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', useLowThinking: true, delayMs: 0 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, delayMs: 500 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, delayMs: 1000 },
+  ];
 
-  const text = (response.text ?? '').trim();
-  if (!text) {
-    throw new Error('The AI assistant returned an empty response. Please try again.');
+  let lastError: unknown;
+
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await sleep(attempt.delayMs);
+    }
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          ...(attempt.useLowThinking
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      });
+
+      const text = (response.text ?? '').trim();
+      if (text) {
+        return text;
+      }
+    } catch (err) {
+      lastError = err;
+      if (!isTransientCapacityError(err)) {
+        throw new Error(formatFriendlyAiError(err));
+      }
+    }
   }
-  return text;
+
+  throw new Error(formatFriendlyAiError(lastError));
 }

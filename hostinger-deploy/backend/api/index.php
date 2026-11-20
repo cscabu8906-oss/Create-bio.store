@@ -159,8 +159,8 @@ if ($route === 'ai/generate' && $method === 'POST') {
     }
 
     $apiKey = $config['gemini_api_key'] ?? '';
-    $model = $config['gemini_model'] ?? 'gemini-4-hydrogen';
-    $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($apiKey);
+    $primaryModel = $config['gemini_model'] ?? 'gemini-4-hydrogen';
+    $models = array_values(array_unique([$primaryModel, 'gemini-3.1-flash-lite']));
 
     $lang = (string)($body['language'] ?? 'English');
     $tone = (string)($body['styleTone'] ?? 'Elegant');
@@ -170,7 +170,7 @@ if ($route === 'ai/generate' && $method === 'POST') {
     $payload = [
         'system_instruction' => [
             'parts' => [[
-                'text' => "You are a dignified marriage biodata editor. Strictly use ONLY facts present in the user's input. Never invent details. Language: {$lang}. Tone: {$tone}."
+                'text' => "You are a dignified biodata editor. Strictly use ONLY facts present in the user's input. Never invent details. Language: {$lang}. Tone: {$tone}."
             ]]
         ],
         'contents' => [[
@@ -180,24 +180,42 @@ if ($route === 'ai/generate' && $method === 'POST') {
         ]]
     ];
 
-    $ch = curl_init($endpoint);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-        CURLOPT_POSTFIELDS => json_encode($payload),
-        CURLOPT_TIMEOUT => 25,
-    ]);
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    $text = '';
+    $lastErrMsg = 'The AI writing service is temporarily busy. Please try again in a few seconds.';
 
-    if ($httpCode !== 200 || !$response) {
-        jsonOut(502, ['error' => 'Upstream Gemini API request failed.']);
+    foreach ($models as $model) {
+        $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($apiKey);
+        $ch = curl_init($endpoint);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode($payload),
+            CURLOPT_TIMEOUT => 25,
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($httpCode === 200 && $response) {
+            $decoded = json_decode($response, true);
+            $text = trim((string)($decoded['candidates'][0]['content']['parts'][0]['text'] ?? ''));
+            if ($text !== '') {
+                break;
+            }
+        } elseif ($response) {
+            $errDecoded = json_decode($response, true);
+            if (!empty($errDecoded['error']['message'])) {
+                $lastErrMsg = (string)$errDecoded['error']['message'];
+            }
+        }
+        usleep(700000);
     }
-    $decoded = json_decode($response, true);
-    $text = $decoded['candidates'][0]['content']['parts'][0]['text'] ?? '';
-    jsonOut(200, ['text' => trim($text)]);
+
+    if ($text === '') {
+        jsonOut(502, ['error' => $lastErrMsg]);
+    }
+    jsonOut(200, ['text' => $text]);
 }
 
 // Razorpay Payment Signature Verification

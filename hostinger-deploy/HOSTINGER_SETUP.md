@@ -42,7 +42,19 @@ CreateBio ships with **no default admin password**. Once deployed:
 2. When no administrator exists in `admin_users`, the **First-Time Administrator Setup** form appears automatically.
 3. Register your super-admin email and a 10+ character password. Bootstrap locks permanently afterward.
 
-## 6. Shared Hosting Compatibility Notes
+## 6. Hostinger Node.js GitHub Deployment (Alternative to Shared PHP)
+If deploying the repository directly via **Hostinger Node.js Web Apps (GitHub)**:
+- **Entry file**: `server.js` (pre-built and also generated automatically by `npm run build` / `postinstall`)
+- **Start command**: `npm start` (`node server.js`)
+- **Required Environment Variables** in Hostinger hPanel:
+  - `GEMINI_API_KEY`: Your Google Gemini API key
+  - `NODE_ENV`: `production`
+  - `APP_URL`: `https://createbio.store`
+  - `SESSION_SECRET`: Random 32+ character string for signed CSRF/session security
+- Do **not** upload `hostinger-deploy/public_html/.htaccess` when running the Node.js server, because `.htaccess` rewrites `/api/*` to `api-gateway.php`.
+- If a reverse proxy or WAF (ModSecurity / Cloudflare) returns an HTML `403 Forbidden` page on `POST /api/*`, whitelist `/api/*` JSON requests in hPanel WAF/ModSecurity rules.
+
+## 7. Compatibility Notes
 - **PDF Export**: Runs client-side using vector `@media print` A4 rules and `html-to-image` + `jsPDF`, requiring zero headless Chromium binaries on Hostinger shared hosting.
 - **Bengali & Hindi Rendering**: Uses Google Fonts (`Noto Sans Bengali` & `Noto Sans Devanagari`) directly in DOM and print output so Indic ligatures never break.
 - **Email Password Reset**: On shared hosting without external SMTP, configure `PHPMailer` with Hostinger SMTP (`smtp.hostinger.com:465`) inside `auth/forgot-password`.

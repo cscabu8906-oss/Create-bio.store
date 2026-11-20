@@ -49,6 +49,7 @@ async function startServer() {
     const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
     const staticPaths = [
       '/',
+      '/simple-biodata',
       '/create',
       '/templates',
       '/ai-writer',
@@ -79,6 +80,23 @@ async function startServer() {
   });
 
   app.use('/api', apiRouter);
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api')) {
+        const message = err instanceof Error ? err.message : 'Internal server error.';
+        return res.status(500).json({ error: message });
+      }
+      return next(err);
+    }
+  );
 
   const isProd =
     process.env.NODE_ENV === 'production' || import.meta.url.endsWith('server.js');

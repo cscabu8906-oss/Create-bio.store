@@ -317,6 +317,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
 }) => {
   const L = LABELS[language];
   const { personal, educationCareer, family, lifestyle, contact } = data;
+  const docTitle = personal.documentTitle?.trim() || L.biodataTitle;
   const [imgError, setImgError] = React.useState(false);
 
   React.useEffect(() => {
@@ -502,7 +503,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
                   {personal.fullName || 'Your Full Name'}
                 </h1>
                 <p className="text-xs mt-1" style={{ color: sidebarMuted }}>
-                  {educationCareer.profession || L.biodataTitle}
+                  {educationCareer.profession || docTitle}
                 </p>
               </div>
             </div>
@@ -538,7 +539,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
             )}
           </div>
 
-          <p className="text-[10px] opacity-60 pt-4">{L.biodataTitle}</p>
+          <p className="text-[10px] opacity-60 pt-4">{docTitle}</p>
         </aside>
 
         {/* Right Content */}
@@ -631,7 +632,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
               className="text-[11px] uppercase tracking-[0.22em] font-semibold"
               style={{ color: template.mutedColor }}
             >
-              {L.biodataTitle}
+              {docTitle}
             </p>
             <div className="flex flex-col items-center gap-3">
               <PhotoBox sizeClass="w-28 h-36" />
@@ -658,7 +659,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
               </p>
             )}
             <p className="text-[11px] uppercase tracking-[0.25em]" style={{ color: template.mutedColor }}>
-              {L.biodataTitle}
+              {docTitle}
             </p>
             <h1
               className={`${headingFontClass} text-4xl font-bold`}
@@ -685,7 +686,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
                 className="text-[11px] uppercase tracking-[0.2em] font-semibold"
                 style={{ color: template.mutedColor }}
               >
-                {L.biodataTitle}
+                {docTitle}
               </p>
               <h1
                 className={`${headingFontClass} text-3xl font-bold tracking-tight`}

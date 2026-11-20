@@ -5,27 +5,61 @@ function readCookie(name: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-export async function getCsrfToken(): Promise<string> {
-  const fromCookie = readCookie('cb_csrf');
-  if (fromCookie) {
-    cachedCsrfToken = fromCookie;
-    return fromCookie;
+export async function getCsrfToken(forceRefresh = false): Promise<string> {
+  if (!forceRefresh) {
+    const fromCookie = readCookie('cb_csrf');
+    if (fromCookie) {
+      cachedCsrfToken = fromCookie;
+      return fromCookie;
+    }
+    if (cachedCsrfToken) {
+      return cachedCsrfToken;
+    }
   }
-  if (cachedCsrfToken) {
-    return cachedCsrfToken;
+  const res = await fetch('/api/auth/csrf', {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok || !contentType.includes('application/json')) {
+    throw new Error(formatProxyError(res.status, await res.text()));
   }
-  const res = await fetch('/api/auth/csrf', { credentials: 'include' });
   const data = (await res.json()) as { csrfToken: string };
   cachedCsrfToken = data.csrfToken;
   return cachedCsrfToken;
 }
 
+function isHtmlPayload(contentType: string, body: string): boolean {
+  if (contentType.toLowerCase().includes('text/html')) return true;
+  const trimmed = body.trim().toLowerCase();
+  return trimmed.startsWith('<!doctype') || trimmed.startsWith('<html');
+}
+
+function formatProxyError(status: number, rawText?: string): string {
+  if (status === 403) {
+    return 'Access blocked (403 Forbidden). If this persists, refresh the page to renew your session—or, if self-hosted on Hostinger/Cloudflare, check ModSecurity / WAF rules for /api/ POST requests.';
+  }
+  if (status === 401) {
+    return 'Your preview or login session expired. Please refresh the page and try again.';
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return 'The server or upstream gateway is temporarily unavailable. Please try again in a moment.';
+  }
+  const cleaned = (rawText || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned ? `${cleaned} (${status})` : `Request failed (${status})`;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  retryOnCsrf = true
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const headers = new Headers(options.headers || {});
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
@@ -43,12 +77,37 @@ export async function apiRequest<T>(
   });
 
   const contentType = res.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await res.json()
-    : { error: await res.text() };
+  const rawText = await res.text();
+
+  if (isHtmlPayload(contentType, rawText)) {
+    throw new Error(formatProxyError(res.status, rawText));
+  }
+
+  let payload: Record<string, unknown> = {};
+  if (rawText) {
+    if (contentType.includes('application/json')) {
+      try {
+        payload = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        payload = { error: rawText };
+      }
+    } else {
+      try {
+        payload = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        payload = { error: rawText };
+      }
+    }
+  }
 
   if (!res.ok) {
-    throw new Error(payload?.error || `Request failed (${res.status})`);
+    const errorMsg = typeof payload?.error === 'string' ? payload.error : '';
+    if (res.status === 403 && retryOnCsrf && errorMsg.toLowerCase().includes('csrf')) {
+      cachedCsrfToken = null;
+      await getCsrfToken(true);
+      return apiRequest<T>(path, options, false);
+    }
+    throw new Error(errorMsg || formatProxyError(res.status));
   }
   return payload as T;
 }

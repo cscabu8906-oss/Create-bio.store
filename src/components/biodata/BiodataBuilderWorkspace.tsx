@@ -271,6 +271,20 @@ export const BiodataBuilderWorkspace: React.FC<BuilderWorkspaceProps> = ({
       {/* Top Toolbar */}
       <div className="no-print mb-6 rounded-xl border border-[#EAE0E2] bg-white p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
+          {!existingBiodataId && (
+            <div className="inline-flex items-center p-1 rounded-lg bg-[#FCF9F7] border border-[#EAE0E2]">
+              <Link
+                to="/simple-biodata"
+                className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-600 hover:text-neutral-900 whitespace-nowrap shrink-0"
+              >
+                Modern Simple Mode
+              </Link>
+              <span className="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-[#A30D3B] shadow-sm whitespace-nowrap shrink-0">
+                Full 5-Step Builder
+              </span>
+            </div>
+          )}
+
           <label className="text-xs font-medium text-neutral-600">
             Template:
             <select

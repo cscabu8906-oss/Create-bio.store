@@ -34,19 +34,71 @@ function rateLimit(prefix: string, maxRequests: number, windowMs: number) {
   };
 }
 
-function getOrCreateCsrfToken(req: Request, res: Response): string {
-  const existing = req.cookies?.[CSRF_COOKIE];
-  if (typeof existing === 'string' && existing.length >= 32) {
-    return existing;
+let cachedCsrfSecret: string | null = null;
+
+function getCsrfSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  res.cookie(CSRF_COOKIE, token, {
-    httpOnly: false,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+  if (cachedCsrfSecret) {
+    return cachedCsrfSecret;
+  }
+  const row = db
+    .prepare("SELECT setting_value FROM website_settings WHERE setting_key = 'internal_csrf_secret'")
+    .get() as { setting_value: string } | undefined;
+  if (row?.setting_value && row.setting_value.length >= 32) {
+    cachedCsrfSecret = row.setting_value;
+    return cachedCsrfSecret;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  db.prepare(
+    `INSERT INTO website_settings (setting_key, setting_value, updated_at)
+     VALUES ('internal_csrf_secret', ?, datetime('now'))
+     ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`
+  ).run(generated);
+  cachedCsrfSecret = generated;
+  return generated;
+}
+
+function createSignedCsrfToken(): string {
+  const nonce = crypto.randomBytes(24).toString('hex');
+  const sig = crypto.createHmac('sha256', getCsrfSecret()).update(nonce).digest('hex');
+  return `${nonce}.${sig}`;
+}
+
+function verifySignedCsrfToken(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [nonce, sig] = parts;
+  if (!nonce || !sig || nonce.length < 32) return false;
+  const expected = crypto.createHmac('sha256', getCsrfSecret()).update(nonce).digest('hex');
+  if (sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
+function isRequestHttps(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return req.secure || proto.includes('https') || (process.env.APP_URL || '').startsWith('https://');
+}
+
+function getCookieOptions(req: Request, httpOnly: boolean) {
+  const isHttps = isRequestHttps(req);
+  return {
+    httpOnly,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    secure: isHttps,
     path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  };
+}
+
+function getOrCreateCsrfToken(req: Request, res: Response): string {
+  const existing = req.cookies?.[CSRF_COOKIE];
+  if (typeof existing === 'string' && verifySignedCsrfToken(existing)) {
+    return existing;
+  }
+  const token = createSignedCsrfToken();
+  res.cookie(CSRF_COOKIE, token, getCookieOptions(req, false));
   return token;
 }
 
@@ -54,9 +106,22 @@ function verifyCsrf(req: Request, res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     return next();
   }
-  const cookieToken = req.cookies?.[CSRF_COOKIE];
-  const headerToken = req.headers['x-csrf-token'];
-  if (!cookieToken || !headerToken || cookieToken !== headerToken) {
+  const cookieToken = typeof req.cookies?.[CSRF_COOKIE] === 'string' ? req.cookies[CSRF_COOKIE] : '';
+  const headerToken = typeof req.headers['x-csrf-token'] === 'string' ? req.headers['x-csrf-token'] : '';
+  if (!headerToken) {
+    return res.status(403).json({ error: 'Invalid or missing CSRF verification token.' });
+  }
+  if (cookieToken) {
+    if (cookieToken !== headerToken) {
+      return res.status(403).json({ error: 'Invalid or missing CSRF verification token.' });
+    }
+    if (verifySignedCsrfToken(headerToken) || headerToken.length >= 32) {
+      return next();
+    }
+    return res.status(403).json({ error: 'Invalid or missing CSRF verification token.' });
+  }
+  // Fallback when proxy or iframe strips third-party cookies: verify server-signed HMAC token
+  if (!verifySignedCsrfToken(headerToken)) {
     return res.status(403).json({ error: 'Invalid or missing CSRF verification token.' });
   }
   return next();
@@ -80,9 +145,9 @@ interface AuthedRequest extends Request {
   };
 }
 
-function createSession(subjectId: number, subjectType: 'user' | 'admin', res: Response) {
+function createSession(subjectId: number, subjectType: 'user' | 'admin', req: Request, res: Response) {
   const sessionId = crypto.randomBytes(32).toString('hex');
-  const csrfToken = crypto.randomBytes(24).toString('hex');
+  const csrfToken = createSignedCsrfToken();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
   db.prepare(
@@ -90,21 +155,8 @@ function createSession(subjectId: number, subjectType: 'user' | 'admin', res: Re
   ).run(sessionId, subjectId, subjectType, csrfToken, expiresAt);
 
   const cookieName = subjectType === 'admin' ? ADMIN_COOKIE : SESSION_COOKIE;
-  res.cookie(cookieName, sessionId, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
-
-  res.cookie(CSRF_COOKIE, csrfToken, {
-    httpOnly: false,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  res.cookie(cookieName, sessionId, getCookieOptions(req, true));
+  res.cookie(CSRF_COOKIE, csrfToken, getCookieOptions(req, false));
 }
 
 function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
@@ -167,7 +219,12 @@ router.use(attachUser);
 
 // Health & CSRF
 router.get('/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'createbio.store' });
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  res.json({
+    status: 'ok',
+    service: 'createbio.store',
+    geminiConfigured: Boolean(key && key !== 'MY_GEMINI_API_KEY'),
+  });
 });
 
 router.get('/auth/csrf', (req, res) => {
@@ -314,7 +371,7 @@ router.post('/auth/register', rateLimit('auth', 20, 15 * 60 * 1000), verifyCsrf,
     .run(String(name).trim().slice(0, 120), normalizedEmail, hash, 'free', 1);
 
   const userId = Number(result.lastInsertRowid);
-  createSession(userId, 'user', res);
+  createSession(userId, 'user', req, res);
   const s = getSettingsMap();
   return res.status(201).json({
     user: {
@@ -360,7 +417,7 @@ router.post('/auth/login', rateLimit('auth', 25, 15 * 60 * 1000), verifyCsrf, as
   if (!ok) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
-  createSession(row.id, 'user', res);
+  createSession(row.id, 'user', req, res);
   const s = getSettingsMap();
   const limit =
     row.plan === 'premium' ? Number(s.premium_ai_limit || 100) : Number(s.free_ai_limit || 5);
@@ -383,7 +440,8 @@ router.post('/auth/logout', verifyCsrf, (req, res) => {
   if (sid) {
     db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
   }
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  const opts = getCookieOptions(req, true);
+  res.clearCookie(SESSION_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
   res.json({ ok: true });
 });
 
@@ -461,7 +519,8 @@ router.delete('/account', verifyCsrf, requireUser, (req: AuthedRequest, res) => 
   const userId = req.authUser!.id;
   db.prepare('DELETE FROM sessions WHERE subject_id = ? AND subject_type = "user"').run(userId);
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  const opts = getCookieOptions(req, true);
+  res.clearCookie(SESSION_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
   return res.json({ ok: true, message: 'Your account and all saved biodata records have been permanently deleted.' });
 });
 
@@ -933,7 +992,7 @@ router.post('/admin/bootstrap', rateLimit('admin', 10, 15 * 60 * 1000), verifyCs
     .run(String(name).trim(), String(email).trim().toLowerCase(), hash, 'super_admin');
 
   const adminId = Number(result.lastInsertRowid);
-  createSession(adminId, 'admin', res);
+  createSession(adminId, 'admin', req, res);
   return res.status(201).json({
     admin: {
       id: adminId,
@@ -961,7 +1020,7 @@ router.post('/admin/login', rateLimit('admin', 15, 15 * 60 * 1000), verifyCsrf, 
   if (!ok) {
     return res.status(401).json({ error: 'Invalid administrator credentials.' });
   }
-  createSession(admin.id, 'admin', res);
+  createSession(admin.id, 'admin', req, res);
   return res.json({
     admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
   });
@@ -972,7 +1031,8 @@ router.post('/admin/logout', verifyCsrf, (req, res) => {
   if (sid) {
     db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
   }
-  res.clearCookie(ADMIN_COOKIE, { path: '/' });
+  const opts = getCookieOptions(req, true);
+  res.clearCookie(ADMIN_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
   res.json({ ok: true });
 });
 

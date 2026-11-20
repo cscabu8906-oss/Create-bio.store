@@ -7,7 +7,7 @@ import { AiWriterPanel } from '../components/biodata/AiWriterPanel';
 
 export const AiWriterPage: React.FC = () => {
   const { draftContent, setDraftContent } = useApp();
-  const [useSampleContext, setUseSampleContext] = useState(!draftContent.personal.fullName);
+  const [useSampleContext, setUseSampleContext] = useState(false);
   const [appliedNote, setAppliedNote] = useState('');
 
   const activeContext = useSampleContext ? SAMPLE_BIODATA_CONTENT : draftContent;

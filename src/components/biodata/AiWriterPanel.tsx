@@ -48,6 +48,21 @@ export const AiWriterPanel: React.FC<AiWriterPanelProps> = ({
     }
     setLoading(true);
     try {
+      const compactSection = (obj: object | undefined) => {
+        if (!obj) return undefined;
+        const entries = Object.entries(obj).filter(
+          ([k, v]) => k !== 'profilePhoto' && typeof v === 'string' && v.trim() !== ''
+        );
+        return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+      };
+      const compactContext = {
+        personal: compactSection(biodataContext.personal),
+        educationCareer: compactSection(biodataContext.educationCareer),
+        family: compactSection(biodataContext.family),
+        lifestyle: compactSection(biodataContext.lifestyle),
+        contact: compactSection(biodataContext.contact),
+      };
+
       const res = await apiRequest<{ text: string; creditsUsed: number }>('/api/ai/generate', {
         method: 'POST',
         body: JSON.stringify({
@@ -55,7 +70,7 @@ export const AiWriterPanel: React.FC<AiWriterPanelProps> = ({
           styleTone,
           language,
           sourceText,
-          biodataContext,
+          biodataContext: compactContext,
           aiConsent,
         }),
       });

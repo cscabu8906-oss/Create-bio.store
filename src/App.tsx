@@ -5,6 +5,7 @@ import { SiteHeader } from './components/layout/SiteHeader';
 import { SiteFooter } from './components/layout/SiteFooter';
 import { HomePage } from './pages/HomePage';
 import { CreateBiodataPage } from './pages/CreateBiodataPage';
+import { SimpleBiodataPage } from './pages/SimpleBiodataPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { TemplateDetailPage } from './pages/TemplateDetailPage';
 import { AiWriterPage } from './pages/AiWriterPage';
@@ -46,6 +47,7 @@ export default function App() {
             <Routes>
               <Route path="/" element={<HomePage />} />
               <Route path="/create" element={<CreateBiodataPage />} />
+              <Route path="/simple-biodata" element={<SimpleBiodataPage />} />
               <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/templates/:slug" element={<TemplateDetailPage />} />
               <Route path="/ai-writer" element={<AiWriterPage />} />

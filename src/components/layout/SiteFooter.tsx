@@ -30,8 +30,13 @@ export const SiteFooter: React.FC = () => {
                 </Link>
               </li>
               <li>
+                <Link to="/simple-biodata" className="hover:text-[#A30D3B] transition-colors">
+                  Modern Simple Biodata
+                </Link>
+              </li>
+              <li>
                 <Link to="/create" className="hover:text-[#A30D3B] transition-colors">
-                  Biodata Builder
+                  Full Biodata Builder
                 </Link>
               </li>
               <li>

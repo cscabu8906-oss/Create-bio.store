@@ -53,6 +53,7 @@ export interface PersonalDetails {
   bloodGroup?: string;
   profilePhoto?: string;
   headerGreeting?: string;
+  documentTitle?: string;
 }
 
 export interface EducationCareerDetails {
