@@ -98,12 +98,65 @@ export interface ContactDetails {
   address?: string;
 }
 
+export interface JobEducationRow {
+  id: string;
+  degree: string;
+  institution: string;
+  year: string;
+  score: string;
+}
+
+export interface JobExperienceRow {
+  id: string;
+  role: string;
+  company: string;
+  duration: string;
+  highlights: string;
+}
+
+export type JobBiodataStyle =
+  | 'executive-slate'
+  | 'classic-burgundy'
+  | 'minimal-ink'
+  | 'academic-emerald';
+
+export interface JobBiodataData {
+  documentTitle: string;
+  style: JobBiodataStyle;
+  fullName: string;
+  targetRole: string;
+  profilePhoto?: string;
+  objective: string;
+  isFresher: boolean;
+  dateOfBirth: string;
+  age: string;
+  gender: string;
+  nationality: string;
+  maritalStatus?: string;
+  languagesKnown: string;
+  fatherName?: string;
+  mobileNumber: string;
+  email: string;
+  city: string;
+  state: string;
+  country: string;
+  address?: string;
+  skills: string;
+  certifications?: string;
+  education: JobEducationRow[];
+  experience: JobExperienceRow[];
+  includeDeclaration: boolean;
+  declarationText: string;
+  declarationPlace?: string;
+}
+
 export interface BiodataContent {
   personal: PersonalDetails;
   educationCareer: EducationCareerDetails;
   family: FamilyDetails;
   lifestyle: LifestyleDetails;
   contact: ContactDetails;
+  jobProfile?: JobBiodataData;
 }
 
 export interface BiodataRecord {
@@ -148,7 +201,8 @@ export type AiTaskType =
   | 'partner_pref'
   | 'grammar_fix'
   | 'professional_tone'
-  | 'intro_variants';
+  | 'intro_variants'
+  | 'job_objective';
 
 export type AiStyleTone =
   | 'Simple'

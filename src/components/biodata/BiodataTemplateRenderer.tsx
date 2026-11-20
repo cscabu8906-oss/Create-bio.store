@@ -6,6 +6,7 @@ interface RendererProps {
   data: BiodataContent;
   language?: AiLanguage;
   id?: string;
+  isThumbnailPreview?: boolean;
 }
 
 const LABELS: Record<
@@ -314,6 +315,7 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
   data,
   language = 'English',
   id,
+  isThumbnailPreview = false,
 }) => {
   const L = LABELS[language];
   const { personal, educationCareer, family, lifestyle, contact } = data;
@@ -499,9 +501,15 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
                     {personal.headerGreeting}
                   </p>
                 )}
-                <h1 className={`${headingFontClass} text-2xl font-bold leading-tight`}>
-                  {personal.fullName || 'Your Full Name'}
-                </h1>
+                {isThumbnailPreview ? (
+                  <p className={`${headingFontClass} text-2xl font-bold leading-tight`}>
+                    {personal.fullName || 'Your Full Name'}
+                  </p>
+                ) : (
+                  <h1 className={`${headingFontClass} text-2xl font-bold leading-tight`}>
+                    {personal.fullName || 'Your Full Name'}
+                  </h1>
+                )}
                 <p className="text-xs mt-1" style={{ color: sidebarMuted }}>
                   {educationCareer.profession || docTitle}
                 </p>
@@ -510,9 +518,9 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
 
             {personalRows.length > 0 && (
               <div className="pt-4 border-t border-white/20 space-y-2 text-[11.5px]">
-                <h4 className="font-semibold uppercase tracking-wider text-[11px] opacity-85 mb-2">
+                <p className="font-semibold uppercase tracking-wider text-[11px] opacity-85 mb-2">
                   {L.personal}
-                </h4>
+                </p>
                 {personalRows.slice(0, 7).map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-2">
                     <span style={{ color: sidebarMuted }}>{k}</span>
@@ -524,9 +532,9 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
 
             {contactRows.length > 0 && (
               <div className="pt-4 border-t border-white/20 space-y-2 text-[11.5px]">
-                <h4 className="font-semibold uppercase tracking-wider text-[11px] opacity-85 mb-2">
+                <p className="font-semibold uppercase tracking-wider text-[11px] opacity-85 mb-2">
                   {L.contact}
-                </h4>
+                </p>
                 {contactRows.map(([k, v]) => (
                   <div key={k}>
                     <span className="block text-[10px]" style={{ color: sidebarMuted }}>
@@ -637,12 +645,21 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
             <div className="flex flex-col items-center gap-3">
               <PhotoBox sizeClass="w-28 h-36" />
               <div>
-                <h1
-                  className={`${headingFontClass} text-3xl font-bold tracking-tight`}
-                  style={{ color: template.primaryColor }}
-                >
-                  {personal.fullName || 'Your Full Name'}
-                </h1>
+                {isThumbnailPreview ? (
+                  <p
+                    className={`${headingFontClass} text-3xl font-bold tracking-tight`}
+                    style={{ color: template.primaryColor }}
+                  >
+                    {personal.fullName || 'Your Full Name'}
+                  </p>
+                ) : (
+                  <h1
+                    className={`${headingFontClass} text-3xl font-bold tracking-tight`}
+                    style={{ color: template.primaryColor }}
+                  >
+                    {personal.fullName || 'Your Full Name'}
+                  </h1>
+                )}
                 {(educationCareer.profession || contact.city) && (
                   <p className="text-xs mt-1" style={{ color: template.mutedColor }}>
                     {[educationCareer.profession, contact.city].filter(Boolean).join(' · ')}
@@ -661,12 +678,21 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
             <p className="text-[11px] uppercase tracking-[0.25em]" style={{ color: template.mutedColor }}>
               {docTitle}
             </p>
-            <h1
-              className={`${headingFontClass} text-4xl font-bold`}
-              style={{ color: template.primaryColor }}
-            >
-              {personal.fullName || 'Your Full Name'}
-            </h1>
+            {isThumbnailPreview ? (
+              <p
+                className={`${headingFontClass} text-4xl font-bold`}
+                style={{ color: template.primaryColor }}
+              >
+                {personal.fullName || 'Your Full Name'}
+              </p>
+            ) : (
+              <h1
+                className={`${headingFontClass} text-4xl font-bold`}
+                style={{ color: template.primaryColor }}
+              >
+                {personal.fullName || 'Your Full Name'}
+              </h1>
+            )}
             <div className="flex justify-center pt-1">
               <PhotoBox sizeClass="w-28 h-34" />
             </div>
@@ -688,12 +714,21 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
               >
                 {docTitle}
               </p>
-              <h1
-                className={`${headingFontClass} text-3xl font-bold tracking-tight`}
-                style={{ color: template.primaryColor }}
-              >
-                {personal.fullName || 'Your Full Name'}
-              </h1>
+              {isThumbnailPreview ? (
+                <p
+                  className={`${headingFontClass} text-3xl font-bold tracking-tight`}
+                  style={{ color: template.primaryColor }}
+                >
+                  {personal.fullName || 'Your Full Name'}
+                </p>
+              ) : (
+                <h1
+                  className={`${headingFontClass} text-3xl font-bold tracking-tight`}
+                  style={{ color: template.primaryColor }}
+                >
+                  {personal.fullName || 'Your Full Name'}
+                </h1>
+              )}
               {(educationCareer.profession || educationCareer.highestQualification) && (
                 <p className="text-sm font-medium" style={{ color: template.mutedColor }}>
                   {[educationCareer.profession, educationCareer.highestQualification]

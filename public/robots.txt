@@ -1,0 +1,58 @@
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /my-biodatas
+Disallow: /edit-biodata/
+Disallow: /admin
+
+Sitemap: https://createbio.store/sitemap.xml

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
 import { BiodataBuilderWorkspace } from '../components/biodata/BiodataBuilderWorkspace';
+import { JobBiodataStudio } from '../components/biodata/JobBiodataStudio';
 import type { BiodataRecord } from '../types/biodata';
 
 export const EditBiodataPage: React.FC = () => {
@@ -49,13 +50,21 @@ export const EditBiodataPage: React.FC = () => {
         description="Edit and update your saved private marriage biodata profile."
         noindex
       />
-      <BiodataBuilderWorkspace
-        existingBiodataId={record.id}
-        initialData={record.data}
-        initialTemplateSlug={record.template_slug}
-        initialLanguage={record.language}
-        initialTitle={record.title}
-      />
+      {record.data.jobProfile ? (
+        <JobBiodataStudio
+          existingBiodataId={record.id}
+          initialJobData={record.data.jobProfile}
+          initialLanguage={record.language}
+        />
+      ) : (
+        <BiodataBuilderWorkspace
+          existingBiodataId={record.id}
+          initialData={record.data}
+          initialTemplateSlug={record.template_slug}
+          initialLanguage={record.language}
+          initialTitle={record.title}
+        />
+      )}
     </div>
   );
 };

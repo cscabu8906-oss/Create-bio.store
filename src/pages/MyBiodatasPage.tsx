@@ -6,6 +6,7 @@ import { apiRequest } from '../lib/api';
 import { exportBiodataToPdf } from '../lib/pdfExport';
 import { SeoHead } from '../components/layout/SeoHead';
 import { BiodataTemplateRenderer } from '../components/biodata/BiodataTemplateRenderer';
+import { JobBiodataRenderer } from '../components/biodata/JobBiodataRenderer';
 import type { BiodataRecord } from '../types/biodata';
 
 export const MyBiodatasPage: React.FC = () => {
@@ -158,14 +159,22 @@ export const MyBiodatasPage: React.FC = () => {
         </div>
       )}
 
-      {exportTarget && exportTemplate && (
+      {exportTarget && (
         <div className="fixed -left-[9999px] top-0 pointer-events-none">
-          <BiodataTemplateRenderer
-            id="my-biodatas-export-sheet"
-            template={exportTemplate}
-            data={exportTarget.data}
-            language={exportTarget.language}
-          />
+          {exportTarget.data.jobProfile ? (
+            <JobBiodataRenderer
+              id="my-biodatas-export-sheet"
+              data={exportTarget.data.jobProfile}
+              language={exportTarget.language}
+            />
+          ) : exportTemplate ? (
+            <BiodataTemplateRenderer
+              id="my-biodatas-export-sheet"
+              template={exportTemplate}
+              data={exportTarget.data}
+              language={exportTarget.language}
+            />
+          ) : null}
         </div>
       )}
     </div>

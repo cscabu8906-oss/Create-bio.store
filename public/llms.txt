@@ -1,0 +1,23 @@
+# CreateBio (createbio.store)
+
+> Versatile A4 biodata creation studio for personal, job, career, and family biodatas in English, Bengali, and Hindi, featuring live HTML/CSS templates, server-side AI writing assistance, and instant high-resolution PDF export.
+
+## Core Services
+- [Modern Simple Biodata](/simple-biodata): Express single-screen creator for personal, career, and family A4 biodatas.
+- [Job Biodata Maker](/job-biodata): Dedicated career & employment biodata builder with qualification tables, experience rows, skills, AI career objective generator, and formal declaration.
+- [Full 5-Step Biodata Builder](/create): Guided multi-step studio covering personal, education, career, family, lifestyle, and preferences across 20 templates.
+- [AI Biodata Writer](/ai-writer): Fact-grounded multilingual writing assistant supporting English, Bengali, and Hindi.
+- [Template Gallery](/templates): 20 customizable Free and Premium A4 HTML/CSS biodata templates.
+
+## Information, Contact & Legal
+- [Pricing](/pricing): Transparent Free and Premium membership plans.
+- [About CreateBio](/about): Brand architecture, privacy standards, and multilingual typography.
+- [FAQ](/faq): Answers regarding PDF export, Bengali/Hindi script rendering, AI privacy, and deployment.
+- [Contact Us](/contact): Customer support inquiries or email [support@createbio.store](mailto:support@createbio.store).
+- [Privacy Policy](/privacy-policy): Data handling, portrait storage, and privacy commitments.
+- [Terms & Conditions](/terms-and-conditions): Platform usage terms and licensing.
+- [Refund Policy](/refund-policy): Membership billing and refund policy.
+
+## Machine-Readable Endpoints
+- [MCP Server Card](/.well-known/mcp/server-card.json): Model Context Protocol server capabilities and HTTP endpoint metadata.
+- [XML Sitemap](/sitemap.xml): Canonical URL index with last-modified dates.

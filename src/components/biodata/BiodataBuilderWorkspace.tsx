@@ -277,7 +277,13 @@ export const BiodataBuilderWorkspace: React.FC<BuilderWorkspaceProps> = ({
                 to="/simple-biodata"
                 className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-600 hover:text-neutral-900 whitespace-nowrap shrink-0"
               >
-                Modern Simple Mode
+                Modern Simple
+              </Link>
+              <Link
+                to="/job-biodata"
+                className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-600 hover:text-neutral-900 whitespace-nowrap shrink-0"
+              >
+                Job Biodata
               </Link>
               <span className="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-[#A30D3B] shadow-sm whitespace-nowrap shrink-0">
                 Full 5-Step Builder

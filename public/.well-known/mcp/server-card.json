@@ -1,0 +1,62 @@
+{
+  "serverInfo": {
+    "name": "createbio-store",
+    "title": "CreateBio MCP Server",
+    "version": "1.0.0",
+    "description": "Model Context Protocol server for CreateBio (createbio.store) exposing A4 biodata templates, creation services, and pricing metadata."
+  },
+  "name": "createbio-store",
+  "version": "1.0.0",
+  "protocolVersion": "2025-03-26",
+  "endpoint": "https://createbio.store/api/mcp",
+  "transport": {
+    "type": "streamable-http",
+    "endpoint": "https://createbio.store/api/mcp"
+  },
+  "documentationUrl": "https://createbio.store/llms.txt",
+  "homepage": "https://createbio.store/",
+  "authentication": {
+    "required": false
+  },
+  "capabilities": {
+    "tools": {
+      "listChanged": false
+    },
+    "resources": {
+      "subscribe": false,
+      "listChanged": false
+    },
+    "prompts": {
+      "listChanged": false
+    }
+  },
+  "tools": [
+    {
+      "name": "list_biodata_templates",
+      "description": "List and filter CreateBio's 20 A4 HTML/CSS biodata templates by category or plan tier (free/premium).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": { "type": "string" },
+          "tier": { "type": "string", "enum": ["all", "free", "premium"] }
+        }
+      }
+    },
+    {
+      "name": "get_biodata_services",
+      "description": "List CreateBio creation modes (Modern Simple Biodata, Job Biodata Maker, Full 5-Step Builder), supported scripts, and entry URLs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_pricing_and_faq",
+      "description": "Retrieve CreateBio plan pricing, supported languages, and frequently asked questions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

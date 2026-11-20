@@ -117,7 +117,7 @@ export const HomePage: React.FC = () => {
               <div className="w-full rounded-2xl border border-[#DFC9A6] bg-white p-3 shadow-sm flex flex-col">
                 <div className="flex-1 min-h-[300px] rounded-xl overflow-hidden border border-[#EAE0E2] bg-[#FCF9F7]">
                   <img
-                    src="/src/assets/images/biodata_studio_banner_1795104748098.jpg"
+                    src="/assets/images/biodata_studio_banner_1795104748098.jpg"
                     alt="Burgundy leather portfolio and ivory A4 stationery sheets for personal, career, and family biodatas"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
@@ -135,30 +135,53 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Two Biodata Creation Services */}
+      {/* Three Biodata Creation Services */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-14 lg:pt-16">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="rounded-2xl border border-[#EAE0E2] bg-white p-7 flex flex-col justify-between gap-5">
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#A30D3B]">
-                Express Single-Screen Service
+                Express Single-Screen
               </p>
               <h2 className="font-display text-2xl font-bold text-[#650624]">
                 Modern Simple Biodata
               </h2>
               <p className="text-sm text-neutral-600 leading-relaxed">
-                Minimalist one-page composer for Personal, Career, or Family formats. Fill only
-                essential fields, polish your short bio with AI, and download an A4 PDF in under two
-                minutes.
+                Minimalist one-page composer for Personal, Career, or Family formats. Enter only
+                essential fields and export an A4 PDF in under two minutes.
               </p>
             </div>
             <div className="flex items-center justify-between pt-4 border-t border-[#EAE0E2]">
-              <span className="text-xs text-neutral-500">Single screen · Custom heading · Instant PDF</span>
+              <span className="text-xs text-neutral-500">Single screen · Instant PDF</span>
               <Link
                 to="/simple-biodata"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#A30D3B] hover:bg-[#650624] whitespace-nowrap shrink-0"
               >
-                Launch Simple Mode <ArrowRight className="w-3.5 h-3.5" />
+                Simple Mode <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#EAE0E2] bg-white p-7 flex flex-col justify-between gap-5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#A30D3B]">
+                Career &amp; Employment
+              </p>
+              <h2 className="font-display text-2xl font-bold text-[#650624]">
+                Job Biodata Maker
+              </h2>
+              <p className="text-sm text-neutral-600 leading-relaxed">
+                Dedicated A4 job biodata with academic qualification table, work experience or
+                fresher mode, core skills, AI career objective, and formal declaration.
+              </p>
+            </div>
+            <div className="flex items-center justify-between pt-4 border-t border-[#EAE0E2]">
+              <span className="text-xs text-neutral-500">4 executive styles · Declaration</span>
+              <Link
+                to="/job-biodata"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#650624] hover:bg-[#A30D3B] whitespace-nowrap shrink-0"
+              >
+                Create Job Bio <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           </div>
@@ -169,20 +192,20 @@ export const HomePage: React.FC = () => {
                 Complete Guided Service
               </p>
               <h2 className="font-display text-2xl font-bold text-[#650624]">
-                Full 5-Step Biodata Builder
+                Full 5-Step Builder
               </h2>
               <p className="text-sm text-neutral-600 leading-relaxed">
                 Comprehensive five-step studio covering detailed personal milestones, education,
-                extended family background, lifestyle, and partner preferences across 20 templates.
+                family background, lifestyle, and preferences across 20 templates.
               </p>
             </div>
             <div className="flex items-center justify-between pt-4 border-t border-[#EAE0E2]">
-              <span className="text-xs text-neutral-500">5 steps · 35+ fields · Live Desktop &amp; Mobile view</span>
+              <span className="text-xs text-neutral-500">5 steps · 20 A4 templates</span>
               <Link
                 to="/create"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-[#650624] border border-[#D9C6CB] bg-white hover:bg-[#FDF4F6] whitespace-nowrap shrink-0"
               >
-                Open Full Builder <ArrowRight className="w-3.5 h-3.5" />
+                Full Builder <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           </div>

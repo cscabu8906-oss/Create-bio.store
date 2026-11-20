@@ -408,8 +408,14 @@ export const SimpleBiodataStudio: React.FC = () => {
         <div className="flex flex-wrap items-center gap-4">
           <div className="inline-flex items-center p-1 rounded-lg bg-[#FCF9F7] border border-[#EAE0E2]">
             <span className="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-[#A30D3B] shadow-sm whitespace-nowrap shrink-0">
-              Modern Simple Mode
+              Modern Simple
             </span>
+            <Link
+              to="/job-biodata"
+              className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-600 hover:text-neutral-900 whitespace-nowrap shrink-0"
+            >
+              Job Biodata
+            </Link>
             <Link
               to="/create"
               className="px-3 py-1.5 rounded-md text-xs font-medium text-neutral-600 hover:text-neutral-900 whitespace-nowrap shrink-0"

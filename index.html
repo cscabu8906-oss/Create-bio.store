@@ -3,24 +3,32 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CreateBio — Your Story. Your Biodata. Beautifully Created.</title>
+    <title>CreateBio — Personal, Job &amp; Family Biodata Maker</title>
     <meta
       name="description"
-      content="Create polished, culturally respectful marriage biodatas in minutes with 20+ customizable A4 templates, AI writing assistance in English, Bengali & Hindi, and instant PDF export."
+      content="Create print-ready personal, job, career, and family A4 biodatas in minutes with 20+ templates, multilingual AI writing in English, Bengali &amp; Hindi, and PDF export."
     />
-    <meta property="og:title" content="CreateBio — AI Marriage Biodata Maker | createbio.store" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://createbio.store/" />
+    <link rel="alternate" type="text/plain" href="https://createbio.store/llms.txt" title="LLMs Index" />
+    <link rel="alternate" type="text/markdown" href="https://createbio.store/" title="Markdown Representation" />
+    <link rel="alternate" type="application/json" href="https://createbio.store/.well-known/mcp/server-card.json" title="MCP Server Card" />
+    <meta property="og:title" content="CreateBio — Personal, Job &amp; Family Biodata Maker" />
     <meta
       property="og:description"
-      content="Craft refined marriage biodatas with 20+ customizable A4 templates, Gemini AI writing assistance, and instant high-resolution PDF export."
+      content="Craft personal, job, career, and family A4 biodatas with 20+ customizable templates, multilingual AI writing assistance, and instant high-resolution PDF export."
     />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://createbio.store/" />
     <meta property="og:site_name" content="CreateBio" />
+    <meta property="og:image" content="https://createbio.store/assets/images/biodata_studio_banner_1795104748098.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CreateBio — AI Marriage Biodata Maker" />
+    <meta name="twitter:title" content="CreateBio — Personal, Job &amp; Family Biodata Maker" />
     <meta
       name="twitter:description"
-      content="Your Story. Your Biodata. Beautifully Created. Build and download A4 marriage biodatas effortlessly."
+      content="Your Story. Your Biodata. Beautifully Created. Build and download A4 personal, job, and family biodatas effortlessly."
     />
+    <meta name="twitter:image" content="https://createbio.store/assets/images/biodata_studio_banner_1795104748098.jpg" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23A30D3B'/%3E%3Crect x='6' y='6' width='52' height='52' rx='10' fill='none' stroke='%23D4AF37' stroke-width='2'/%3E%3Ctext x='50%25' y='56%25' text-anchor='middle' dominant-baseline='middle' font-family='Georgia,serif' font-weight='700' font-size='28' fill='%23FFFFFF'%3ECB%3C/text%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -31,22 +39,148 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "CreateBio",
-        "url": "https://createbio.store",
-        "applicationCategory": "LifestyleApplication",
-        "operatingSystem": "All",
-        "description": "AI-powered marriage biodata maker with 20+ customizable A4 templates, multilingual AI writing assistant, and instant PDF export.",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "INR"
-        }
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://createbio.store/#organization",
+            "name": "CreateBio",
+            "alternateName": "createbio.store",
+            "url": "https://createbio.store",
+            "description": "Online A4 biodata creation studio for personal, job, career, and family biodatas with multilingual AI writing support in English, Bengali, and Hindi.",
+            "email": "support@createbio.store",
+            "foundingDate": "2025",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://createbio.store/assets/images/biodata_studio_banner_1795104748098.jpg",
+              "width": 1200,
+              "height": 675
+            },
+            "image": "https://createbio.store/assets/images/biodata_studio_banner_1795104748098.jpg",
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "email": "support@createbio.store",
+              "url": "https://createbio.store/contact",
+              "availableLanguage": ["English", "Bengali", "Hindi"]
+            },
+            "sameAs": [
+              "https://www.linkedin.com/company/createbiostore",
+              "https://x.com/createbiostore",
+              "https://www.instagram.com/createbiostore",
+              "https://www.facebook.com/createbiostore"
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://createbio.store/#website",
+            "name": "CreateBio",
+            "url": "https://createbio.store",
+            "publisher": {
+              "@id": "https://createbio.store/#organization"
+            },
+            "inLanguage": ["en", "bn", "hi"]
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://createbio.store/#webapp",
+            "name": "CreateBio",
+            "url": "https://createbio.store",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "All",
+            "publisher": {
+              "@id": "https://createbio.store/#organization"
+            },
+            "description": "AI-powered A4 biodata studio for personal, job, career, and family biodatas with 20+ customizable templates, multilingual AI writing assistant in English, Bengali, and Hindi, and instant PDF export.",
+            "offers": {
+              "@type": "AggregateOffer",
+              "lowPrice": "0",
+              "highPrice": "799",
+              "priceCurrency": "INR",
+              "offerCount": "3"
+            }
+          },
+          {
+            "@type": "Service",
+            "@id": "https://createbio.store/#service",
+            "name": "Online A4 Biodata & Job Biodata Maker",
+            "serviceType": ["Personal Biodata Maker", "Job Biodata Maker", "Family Biodata Builder"],
+            "provider": {
+              "@id": "https://createbio.store/#organization"
+            },
+            "areaServed": "Worldwide",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "INR",
+              "url": "https://createbio.store/pricing"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What biodata formats can I create on CreateBio?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "You can create Modern Simple personal biodatas, executive Job Biodatas with qualification and experience tables, and complete 5-step family biodatas across 20 customizable A4 templates."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I download my biodata as an A4 PDF for free?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. All Free templates, Modern Simple Biodata, and Job Biodata Maker export crisp print-ready A4 PDFs immediately without requiring a paid plan."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does CreateBio support Bengali and Hindi scripts?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Both the biodata templates and the AI writing assistant natively support English, Bengali, and Hindi with dedicated Indic typography."
+                }
+              }
+            ]
+          }
+        ]
       }
     </script>
   </head>
   <body class="bg-white text-neutral-900 antialiased selection:bg-[#A30D3B]/15 selection:text-[#650624]">
-    <div id="root"></div>
+    <div id="root">
+      <main>
+        <h1>CreateBio — Your Story. Your Biodata. Beautifully Created.</h1>
+        <p>CreateBio (createbio.store) is an online A4 biodata studio for Personal, Job, Career, and Family biodatas in English, Bengali, and Hindi with instant PDF download.</p>
+        <h2>Biodata Creation Services</h2>
+        <h3>Modern Simple Biodata</h3>
+        <p><a href="/simple-biodata">Create a clean single-screen personal, career, or family A4 biodata</a>.</p>
+        <h3>Job Biodata Maker</h3>
+        <p><a href="/job-biodata">Build a structured A4 job biodata with academic qualification tables, experience, skills, and declaration</a>.</p>
+        <h3>Full 5-Step Biodata Builder</h3>
+        <p><a href="/create">Build a comprehensive personal and family biodata across 20 curated templates</a>.</p>
+        <h2>Platform &amp; Resources</h2>
+        <h3>Templates, AI Writer &amp; Pricing</h3>
+        <ul>
+          <li><a href="/templates">20+ A4 Biodata Templates</a></li>
+          <li><a href="/ai-writer">AI Biodata Writing Assistant</a></li>
+          <li><a href="/pricing">Plans &amp; Pricing</a></li>
+          <li><a href="/faq">Frequently Asked Questions</a></li>
+        </ul>
+      </main>
+      <footer>
+        <h2>About, Legal &amp; Contact</h2>
+        <ul>
+          <li><a href="/about">About CreateBio</a></li>
+          <li><a href="/contact">Contact Us</a></li>
+          <li><a href="/privacy-policy">Privacy Policy</a></li>
+          <li><a href="/terms-and-conditions">Terms &amp; Conditions</a></li>
+          <li><a href="/refund-policy">Refund Policy</a></li>
+        </ul>
+        <p>Support email: <a href="mailto:support@createbio.store">support@createbio.store</a></p>
+      </footer>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

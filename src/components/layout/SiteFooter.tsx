@@ -17,7 +17,13 @@ export const SiteFooter: React.FC = () => {
             <p className="text-xs text-neutral-500">
               Domain: createbio.store
               <br />
-              Support: {site.supportEmail}
+              Support:{' '}
+              <a
+                href={`mailto:${site.supportEmail}`}
+                className="text-[#A30D3B] hover:underline font-medium"
+              >
+                {site.supportEmail}
+              </a>
             </p>
           </div>
 
@@ -32,6 +38,11 @@ export const SiteFooter: React.FC = () => {
               <li>
                 <Link to="/simple-biodata" className="hover:text-[#A30D3B] transition-colors">
                   Modern Simple Biodata
+                </Link>
+              </li>
+              <li>
+                <Link to="/job-biodata" className="hover:text-[#A30D3B] transition-colors">
+                  Job Biodata Maker
                 </Link>
               </li>
               <li>

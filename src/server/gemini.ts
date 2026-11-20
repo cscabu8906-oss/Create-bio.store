@@ -38,6 +38,8 @@ const TASK_INSTRUCTIONS: Record<AiTaskType, string> = {
     'Convert the provided casual notes into clear, articulate, and dignified formal language suitable for a personal or family biodata.',
   intro_variants:
     'Provide two clearly labeled options using ONLY the provided facts: 1) Short Introduction (2-3 crisp sentences) and 2) Detailed Introduction (a warm 5-6 sentence narrative).',
+  job_objective:
+    'Write a crisp, achievement-oriented 2-3 sentence Career Objective / Professional Summary for a Job Biodata based strictly on the provided target role, qualifications, skills, and experience.',
 };
 
 export interface AiGenerateRequest {
@@ -92,11 +94,15 @@ function formatFriendlyAiError(err: unknown): string {
 }
 
 function hasAnyContextValues(ctx: Partial<BiodataContent>): boolean {
-  const sections = [ctx.personal, ctx.educationCareer, ctx.family, ctx.lifestyle, ctx.contact];
+  const sections = [ctx.personal, ctx.educationCareer, ctx.family, ctx.lifestyle, ctx.contact, ctx.jobProfile];
   return sections.some(
     (section) =>
       section &&
-      Object.values(section).some((v) => typeof v === 'string' && v.trim().length > 0)
+      Object.values(section).some(
+        (v) =>
+          (typeof v === 'string' && v.trim().length > 0) ||
+          (Array.isArray(v) && v.length > 0)
+      )
   );
 }
 
@@ -111,6 +117,9 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
         ...req.biodataContext,
         personal: req.biodataContext.personal
           ? { ...req.biodataContext.personal, profilePhoto: undefined }
+          : undefined,
+        jobProfile: req.biodataContext.jobProfile
+          ? { ...req.biodataContext.jobProfile, profilePhoto: undefined }
           : undefined,
       }
     : {};

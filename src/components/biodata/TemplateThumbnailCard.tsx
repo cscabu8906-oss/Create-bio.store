@@ -25,7 +25,11 @@ export const TemplateThumbnailCard: React.FC<TemplateThumbnailCardProps> = ({
             transform: 'scale(0.29)',
           }}
         >
-          <BiodataTemplateRenderer template={template} data={SAMPLE_BIODATA_CONTENT} />
+          <BiodataTemplateRenderer
+            template={template}
+            data={SAMPLE_BIODATA_CONTENT}
+            isThumbnailPreview
+          />
         </div>
       </div>
 

@@ -36,6 +36,11 @@ export function SeoHead({ title, description, noindex = false }: SeoHeadProps) {
     }
 
     const canonicalHref = `${window.location.origin}${location.pathname}`;
+    const bannerImage = `${window.location.origin}/assets/images/biodata_studio_banner_1795104748098.jpg`;
+    updateMeta('meta[property="og:url"]', 'property', 'og:url', canonicalHref);
+    updateMeta('meta[property="og:image"]', 'property', 'og:image', bannerImage);
+    updateMeta('meta[name="twitter:image"]', 'name', 'twitter:image', bannerImage);
+
     let link = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!link) {
       link = document.createElement('link');
