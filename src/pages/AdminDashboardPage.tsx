@@ -1,9 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BarChart3, CheckCircle2, Copy, ExternalLink, LogOut, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  BarChart3,
+  CheckCircle2,
+  Copy,
+  Download,
+  Edit3,
+  ExternalLink,
+  KeyRound,
+  LogOut,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldOff,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
+
+interface AdminUserRow {
+  id: number;
+  name: string;
+  email: string;
+  plan: 'free' | 'premium';
+  ai_credits_used: number;
+  biodata_count?: number;
+  created_at: string;
+}
 
 interface AdminDashboardData {
   stats: {
@@ -14,14 +40,7 @@ interface AdminDashboardData {
     revenuePaise: number;
     totalAiRequests: number;
   };
-  users: Array<{
-    id: number;
-    name: string;
-    email: string;
-    plan: 'free' | 'premium';
-    ai_credits_used: number;
-    created_at: string;
-  }>;
+  users: AdminUserRow[];
   templates: Array<{
     id: string;
     slug: string;
@@ -96,6 +115,32 @@ export const AdminDashboardPage: React.FC = () => {
   const [newFaqA, setNewFaqA] = useState('');
   const [newFaqCat, setNewFaqCat] = useState('General');
 
+  // Multi-functional User Management states
+  const [userSearch, setUserSearch] = useState('');
+  const [userPlanFilter, setUserPlanFilter] = useState<'all' | 'free' | 'premium'>('all');
+  const [showCreateUser, setShowCreateUser] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    plan: 'free' as 'free' | 'premium',
+    aiCreditsUsed: '0',
+  });
+  const [createSaving, setCreateSaving] = useState(false);
+  const [editingUser, setEditingUser] = useState<AdminUserRow | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    email: '',
+    plan: 'free' as 'free' | 'premium',
+    aiCreditsUsed: '0',
+  });
+  const [editSaving, setEditSaving] = useState(false);
+  const [passwordModalUser, setPasswordModalUser] = useState<AdminUserRow | null>(null);
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<AdminUserRow | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+
   const loadDashboard = useCallback(async () => {
     try {
       const res = await apiRequest<AdminDashboardData>('/api/admin/dashboard');
@@ -132,20 +177,190 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const generateStrongPassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
+    let pw = '';
+    const array = new Uint32Array(12);
+    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+      window.crypto.getRandomValues(array);
+    } else {
+      for (let i = 0; i < 12; i++) array[i] = Math.floor(Math.random() * 10000);
+    }
+    for (let i = 0; i < 12; i++) {
+      pw += chars[array[i] % chars.length];
+    }
+    return pw;
+  };
+
   const toggleUserPlan = async (id: number, currentPlan: 'free' | 'premium') => {
-    await apiRequest(`/api/admin/users/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ plan: currentPlan === 'premium' ? 'free' : 'premium' }),
-    });
-    loadDashboard();
+    setNotice('');
+    setError('');
+    try {
+      await apiRequest(`/api/admin/users/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ plan: currentPlan === 'premium' ? 'free' : 'premium' }),
+      });
+      setNotice('User membership plan updated.');
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update user plan.');
+    }
   };
 
   const resetUserCredits = async (id: number) => {
-    await apiRequest(`/api/admin/users/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ resetCredits: true }),
+    setNotice('');
+    setError('');
+    try {
+      await apiRequest(`/api/admin/users/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ resetCredits: true }),
+      });
+      setNotice('User AI credits reset to 0.');
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset AI credits.');
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice('');
+    setError('');
+    setCreateSaving(true);
+    try {
+      await apiRequest('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: createForm.name,
+          email: createForm.email,
+          password: createForm.password,
+          plan: createForm.plan,
+          aiCreditsUsed: Number(createForm.aiCreditsUsed || 0),
+        }),
+      });
+      setNotice(`Created user account for ${createForm.email.trim().toLowerCase()}.`);
+      setCreateForm({ name: '', email: '', password: '', plan: 'free', aiCreditsUsed: '0' });
+      setShowCreateUser(false);
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create user.');
+    } finally {
+      setCreateSaving(false);
+    }
+  };
+
+  const openEditUser = (u: AdminUserRow) => {
+    setEditingUser(u);
+    setEditForm({
+      name: u.name,
+      email: u.email,
+      plan: u.plan,
+      aiCreditsUsed: String(u.ai_credits_used ?? 0),
     });
-    loadDashboard();
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setNotice('');
+    setError('');
+    setEditSaving(true);
+    try {
+      await apiRequest(`/api/admin/users/${editingUser.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editForm.name,
+          email: editForm.email,
+          plan: editForm.plan,
+          aiCreditsUsed: Number(editForm.aiCreditsUsed || 0),
+        }),
+      });
+      setNotice(`Updated account details for ${editForm.email.trim().toLowerCase()}.`);
+      setEditingUser(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update user.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleAdminPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordModalUser) return;
+    setNotice('');
+    setError('');
+    setPasswordSaving(true);
+    try {
+      await apiRequest(`/api/admin/users/${passwordModalUser.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ newPassword: newUserPassword }),
+      });
+      setNotice(
+        `Password reset for ${passwordModalUser.email} and existing login sessions revoked.`
+      );
+      setPasswordModalUser(null);
+      setNewUserPassword('');
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset user password.');
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
+  const handleRevokeSessions = async (u: AdminUserRow) => {
+    setNotice('');
+    setError('');
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ revokeSessions: true }),
+      });
+      setNotice(`All active login sessions revoked for ${u.email}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to revoke user sessions.');
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteTargetUser) return;
+    setNotice('');
+    setError('');
+    setDeleteLoading(true);
+    try {
+      await apiRequest(`/api/admin/users/${deleteTargetUser.id}`, { method: 'DELETE' });
+      setNotice(`Deleted user ${deleteTargetUser.email} and associated biodata profiles.`);
+      setDeleteTargetUser(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete user.');
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
+  const handleExportUsersCsv = () => {
+    if (!data) return;
+    const header = ['ID', 'Name', 'Email', 'Plan', 'AI Credits Used', 'Saved Biodatas', 'Joined At'];
+    const escapeCsv = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const rows = data.users.map((u) => [
+      u.id,
+      u.name,
+      u.email,
+      u.plan,
+      u.ai_credits_used,
+      u.biodata_count ?? 0,
+      u.created_at,
+    ]);
+    const csv = [header, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `createbio-users-${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const updateTemplate = async (id: string, tier: 'free' | 'premium', isActive: boolean) => {
@@ -452,44 +667,502 @@ export const AdminDashboardPage: React.FC = () => {
       )}
 
       {data && tab === 'users' && (
-        <div className="overflow-x-auto rounded-xl border border-[#EAE0E2] bg-white">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-[#FCF9F7] border-b border-[#EAE0E2] text-xs text-neutral-600">
-              <tr>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Email</th>
-                <th className="px-4 py-3 font-medium">Plan</th>
-                <th className="px-4 py-3 font-medium text-right">AI Credits Used</th>
-                <th className="px-4 py-3 font-medium text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EAE0E2]">
-              {data.users.map((u) => (
-                <tr key={u.id}>
-                  <td className="px-4 py-3 font-medium">{u.name}</td>
-                  <td className="px-4 py-3 text-neutral-600">{u.email}</td>
-                  <td className="px-4 py-3 capitalize font-medium">{u.plan}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{u.ai_credits_used}</td>
-                  <td className="px-4 py-3 text-right space-x-2">
+        <div className="space-y-5">
+          {/* Toolbar: Search, Plan Filter, Create User, Export */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search name or email..."
+                  className="w-full rounded-lg border border-[#EAE0E2] pl-9 pr-3 py-2 text-sm"
+                />
+              </div>
+              <select
+                value={userPlanFilter}
+                onChange={(e) =>
+                  setUserPlanFilter(e.target.value as 'all' | 'free' | 'premium')
+                }
+                className="rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="all">All Plans ({data.users.length})</option>
+                <option value="free">
+                  Free ({data.users.filter((u) => u.plan === 'free').length})
+                </option>
+                <option value="premium">
+                  Premium ({data.users.filter((u) => u.plan === 'premium').length})
+                </option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportUsersCsv}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateForm({
+                    name: '',
+                    email: '',
+                    password: generateStrongPassword(),
+                    plan: 'free',
+                    aiCreditsUsed: '0',
+                  });
+                  setShowCreateUser((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-xs font-semibold"
+              >
+                <UserPlus className="w-3.5 h-3.5" /> {showCreateUser ? 'Close Form' : 'Create User'}
+              </button>
+            </div>
+          </div>
+
+          {/* Inline Create User Form */}
+          {showCreateUser && (
+            <form
+              onSubmit={handleCreateUser}
+              className="rounded-xl border border-[#A30D3B]/30 bg-[#FCF9F7] p-5 space-y-4 text-sm"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-semibold text-[#650624]">Create New User Account</h2>
+                  <p className="text-xs text-neutral-600">
+                    Instantly provision a user with email, password, and plan tier.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateUser(false)}
+                  className="p-1.5 rounded-lg hover:bg-white text-neutral-500"
+                  aria-label="Close create user form"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Full Name</span>
+                  <input
+                    type="text"
+                    required
+                    value={createForm.name}
+                    onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                    placeholder="e.g. Riya Chatterjee"
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Email Address</span>
+                  <input
+                    type="email"
+                    required
+                    value={createForm.email}
+                    onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+                    placeholder="user@example.com"
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium flex items-center justify-between">
+                    Password (min 8 chars)
                     <button
                       type="button"
-                      onClick={() => toggleUserPlan(u.id, u.plan)}
-                      className="px-2.5 py-1 rounded border border-[#EAE0E2] text-xs hover:bg-[#FCF9F7]"
+                      onClick={() =>
+                        setCreateForm({ ...createForm, password: generateStrongPassword() })
+                      }
+                      className="text-[11px] text-[#A30D3B] hover:underline inline-flex items-center gap-0.5"
                     >
-                      Set {u.plan === 'premium' ? 'Free' : 'Premium'}
+                      <RefreshCw className="w-2.5 h-2.5" /> Generate
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => resetUserCredits(u.id)}
-                      className="px-2.5 py-1 rounded border border-[#EAE0E2] text-xs hover:bg-[#FCF9F7]"
-                    >
-                      Reset AI Credits
-                    </button>
-                  </td>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    minLength={8}
+                    value={createForm.password}
+                    onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Membership Plan</span>
+                  <select
+                    value={createForm.plan}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        plan: e.target.value as 'free' | 'premium',
+                      })
+                    }
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+                  >
+                    <option value="free">Free</option>
+                    <option value="premium">Premium</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={createSaving}
+                  className="px-5 py-2 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {createSaving ? 'Creating...' : 'Create User'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(
+                      `Email: ${createForm.email}\nPassword: ${createForm.password}`
+                    );
+                    setNotice('Copied new account credentials to clipboard.');
+                  }}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg border border-[#EAE0E2] bg-white text-xs font-medium hover:bg-neutral-50"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy Credentials
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Users Table */}
+          <div className="overflow-x-auto rounded-xl border border-[#EAE0E2] bg-white">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#FCF9F7] border-b border-[#EAE0E2] text-xs text-neutral-600">
+                <tr>
+                  <th className="px-4 py-3 font-medium">User</th>
+                  <th className="px-4 py-3 font-medium">Plan</th>
+                  <th className="px-4 py-3 font-medium text-right">Biodatas</th>
+                  <th className="px-4 py-3 font-medium text-right">AI Credits</th>
+                  <th className="px-4 py-3 font-medium">Joined</th>
+                  <th className="px-4 py-3 font-medium text-right">Manage Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[#EAE0E2]">
+                {(() => {
+                  const q = userSearch.trim().toLowerCase();
+                  const filtered = data.users.filter((u) => {
+                    const matchQuery =
+                      !q ||
+                      u.name.toLowerCase().includes(q) ||
+                      u.email.toLowerCase().includes(q);
+                    const matchPlan = userPlanFilter === 'all' || u.plan === userPlanFilter;
+                    return matchQuery && matchPlan;
+                  });
+                  if (filtered.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-10 text-center text-sm text-neutral-500">
+                          No matching user accounts found.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return filtered.map((u) => (
+                    <tr key={u.id} className="hover:bg-[#FCF9F7]/60">
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-neutral-900">{u.name}</div>
+                        <div className="text-xs text-neutral-500">{u.email}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold capitalize border ${
+                            u.plan === 'premium'
+                              ? 'border-[#D4AF37] bg-[#FDF9EE] text-[#650624]'
+                              : 'border-neutral-200 bg-neutral-50 text-neutral-700'
+                          }`}
+                        >
+                          {u.plan}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-neutral-700">
+                        {u.biodata_count ?? 0}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-neutral-700">
+                        {u.ai_credits_used}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-neutral-500 whitespace-nowrap">
+                        {new Date(u.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditUser(u)}
+                            title="Edit user details & credits"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
+                          >
+                            <Edit3 className="w-3 h-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPasswordModalUser(u);
+                              setNewUserPassword(generateStrongPassword());
+                            }}
+                            title="Reset user password"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
+                          >
+                            <KeyRound className="w-3 h-3" /> Reset Password
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserPlan(u.id, u.plan)}
+                            className="px-2.5 py-1 rounded border border-[#EAE0E2] text-xs hover:bg-[#FCF9F7]"
+                          >
+                            Set {u.plan === 'premium' ? 'Free' : 'Premium'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => resetUserCredits(u.id)}
+                            className="px-2.5 py-1 rounded border border-[#EAE0E2] text-xs hover:bg-[#FCF9F7]"
+                          >
+                            Reset Credits
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeSessions(u)}
+                            title="Force logout active sessions"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#EAE0E2] text-xs hover:bg-[#FCF9F7]"
+                          >
+                            <ShieldOff className="w-3 h-3" /> Force Logout
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTargetUser(u)}
+                            title="Delete user permanently"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 bg-red-50 text-red-700 text-xs font-medium hover:bg-red-100"
+                          >
+                            <Trash2 className="w-3 h-3" /> Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ));
+                })()}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Edit User Modal */}
+          {editingUser && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveEditUser}
+                className="w-full max-w-md rounded-2xl border border-[#EAE0E2] bg-white p-6 space-y-4 shadow-xl text-sm"
+              >
+                <div className="flex items-center justify-between border-b border-[#EAE0E2] pb-3">
+                  <h3 className="font-display text-xl font-bold text-[#650624]">
+                    Manage User Account
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser(null)}
+                    className="p-1.5 rounded-lg hover:bg-[#FCF9F7] text-neutral-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">Full Name</span>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                    className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">Email Address</span>
+                  <input
+                    type="email"
+                    required
+                    value={editForm.email}
+                    onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                    className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium">Plan</span>
+                    <select
+                      value={editForm.plan}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          plan: e.target.value as 'free' | 'premium',
+                        })
+                      }
+                      className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+                    >
+                      <option value="free">Free</option>
+                      <option value="premium">Premium</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium">AI Credits Used</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editForm.aiCreditsUsed}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, aiCreditsUsed: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2 tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EAE0E2]">
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser(null)}
+                    className="px-4 py-2 rounded-lg border border-[#EAE0E2] text-xs font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={editSaving}
+                    className="px-5 py-2 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-xs font-semibold disabled:opacity-60"
+                  >
+                    {editSaving ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Reset User Password Modal */}
+          {passwordModalUser && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleAdminPasswordReset}
+                className="w-full max-w-md rounded-2xl border border-[#EAE0E2] bg-white p-6 space-y-4 shadow-xl text-sm"
+              >
+                <div className="flex items-center justify-between border-b border-[#EAE0E2] pb-3">
+                  <div>
+                    <h3 className="font-display text-xl font-bold text-[#650624]">
+                      Reset User Password
+                    </h3>
+                    <p className="text-xs text-neutral-500">{passwordModalUser.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordModalUser(null);
+                      setNewUserPassword('');
+                    }}
+                    className="p-1.5 rounded-lg hover:bg-[#FCF9F7] text-neutral-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium flex items-center justify-between">
+                    New Password (min 8 characters)
+                    <button
+                      type="button"
+                      onClick={() => setNewUserPassword(generateStrongPassword())}
+                      className="text-[#A30D3B] hover:underline inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Generate Random
+                    </button>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      required
+                      minLength={8}
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value)}
+                      className="flex-1 rounded-lg border border-[#EAE0E2] px-3 py-2 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(newUserPassword);
+                        setNotice('Copied new password to clipboard.');
+                      }}
+                      className="px-3 py-2 rounded-lg border border-[#EAE0E2] text-xs hover:bg-[#FCF9F7]"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-neutral-500 block">
+                    Resetting password immediately signs out active sessions for this user.
+                  </span>
+                </label>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EAE0E2]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordModalUser(null);
+                      setNewUserPassword('');
+                    }}
+                    className="px-4 py-2 rounded-lg border border-[#EAE0E2] text-xs font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={passwordSaving}
+                    className="px-5 py-2 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-xs font-semibold disabled:opacity-60"
+                  >
+                    {passwordSaving ? 'Updating...' : 'Set New Password'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Delete User Confirmation Modal */}
+          {deleteTargetUser && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 space-y-4 shadow-xl text-sm">
+                <h3 className="font-display text-xl font-bold text-red-800">
+                  Delete User Permanently?
+                </h3>
+                <p className="text-neutral-700 leading-relaxed">
+                  You are about to permanently delete <strong>{deleteTargetUser.name}</strong> (
+                  <code className="font-mono text-xs">{deleteTargetUser.email}</code>), along with
+                  their {deleteTargetUser.biodata_count ?? 0} saved biodata profile(s) and active
+                  sessions. This action cannot be undone.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EAE0E2]">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTargetUser(null)}
+                    className="px-4 py-2 rounded-lg border border-[#EAE0E2] text-xs font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleteLoading}
+                    onClick={handleConfirmDeleteUser}
+                    className="px-5 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-semibold disabled:opacity-60"
+                  >
+                    {deleteLoading ? 'Deleting...' : 'Confirm Delete User'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

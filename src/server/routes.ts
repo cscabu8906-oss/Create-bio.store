@@ -517,7 +517,7 @@ router.post(
       return res.status(400).json({ error: 'Reset token is invalid or has expired.' });
     }
     const newHash = await bcrypt.hash(String(newPassword), 12);
-    db.prepare('UPDATE users SET password_hash = ?, updated_at = datetime("now") WHERE email = ?').run(
+    db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE email = ?").run(
       newHash,
       normalizedEmail
     );
@@ -528,7 +528,7 @@ router.post(
 
 router.delete('/account', verifyCsrf, requireUser, (req: AuthedRequest, res) => {
   const userId = req.authUser!.id;
-  db.prepare('DELETE FROM sessions WHERE subject_id = ? AND subject_type = "user"').run(userId);
+  db.prepare("DELETE FROM sessions WHERE subject_id = ? AND subject_type = 'user'").run(userId);
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
   const opts = getCookieOptions(req, true);
   res.clearCookie(SESSION_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
@@ -1073,7 +1073,9 @@ router.get('/admin/dashboard', requireAdmin, (_req, res) => {
 
   const users = db
     .prepare(
-      'SELECT id, name, email, plan, ai_credits_used, created_at FROM users ORDER BY id DESC LIMIT 100'
+      `SELECT u.id, u.name, u.email, u.plan, u.ai_credits_used, u.created_at,
+              (SELECT COUNT(*) FROM biodata_profiles bp WHERE bp.user_id = u.id) as biodata_count
+       FROM users u ORDER BY u.id DESC LIMIT 500`
     )
     .all();
   const templates = db
@@ -1119,17 +1121,129 @@ router.get('/admin/dashboard', requireAdmin, (_req, res) => {
   });
 });
 
-router.patch('/admin/users/:id', verifyCsrf, requireAdmin, (req, res) => {
-  const id = Number(req.params.id);
-  const { plan, resetCredits } = req.body || {};
-  if (plan && ['free', 'premium'].includes(plan)) {
-    db.prepare('UPDATE users SET plan = ?, updated_at = datetime("now") WHERE id = ?').run(plan, id);
+router.post('/admin/users', verifyCsrf, requireAdmin, async (req, res) => {
+  const { name, email, password, plan, aiCreditsUsed } = req.body || {};
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const rawPassword = String(password || '');
+  const cleanPlan = plan === 'premium' ? 'premium' : 'free';
+  const credits = Math.max(0, Number(aiCreditsUsed || 0) || 0);
+
+  if (!cleanName || !cleanEmail || !rawPassword) {
+    return res.status(400).json({ error: 'Name, email, and password are required.' });
   }
-  if (resetCredits) {
-    db.prepare('UPDATE users SET ai_credits_used = 0, updated_at = datetime("now") WHERE id = ?').run(
+  if (!isValidEmail(cleanEmail)) {
+    return res.status(400).json({ error: 'Please provide a valid email address.' });
+  }
+  if (rawPassword.length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+  if (existing) {
+    return res.status(409).json({ error: 'An account with this email already exists.' });
+  }
+
+  const hash = await bcrypt.hash(rawPassword, 12);
+  const result = db
+    .prepare(
+      'INSERT INTO users (name, email, password_hash, plan, ai_credits_used, consent_given) VALUES (?, ?, ?, ?, ?, 1)'
+    )
+    .run(cleanName, cleanEmail, hash, cleanPlan, credits);
+
+  const userId = Number(result.lastInsertRowid);
+  const created = db
+    .prepare(
+      `SELECT u.id, u.name, u.email, u.plan, u.ai_credits_used, u.created_at,
+              0 as biodata_count
+       FROM users u WHERE u.id = ?`
+    )
+    .get(userId);
+  return res.status(201).json({ user: created });
+});
+
+router.patch('/admin/users/:id', verifyCsrf, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, email FROM users WHERE id = ?').get(id) as
+    | { id: number; email: string }
+    | undefined;
+  if (!existing) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+
+  const { name, email, plan, resetCredits, aiCreditsUsed, newPassword, revokeSessions } =
+    req.body || {};
+
+  if (typeof name === 'string' && name.trim()) {
+    db.prepare("UPDATE users SET name = ?, updated_at = datetime('now') WHERE id = ?").run(
+      name.trim(),
       id
     );
   }
+
+  if (typeof email === 'string' && email.trim()) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    const conflict = db
+      .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
+      .get(cleanEmail, id);
+    if (conflict) {
+      return res.status(409).json({ error: 'Another user already uses this email address.' });
+    }
+    db.prepare("UPDATE users SET email = ?, updated_at = datetime('now') WHERE id = ?").run(
+      cleanEmail,
+      id
+    );
+  }
+
+  if (plan && ['free', 'premium'].includes(plan)) {
+    db.prepare("UPDATE users SET plan = ?, updated_at = datetime('now') WHERE id = ?").run(plan, id);
+  }
+
+  if (resetCredits) {
+    db.prepare("UPDATE users SET ai_credits_used = 0, updated_at = datetime('now') WHERE id = ?").run(
+      id
+    );
+  } else if (typeof aiCreditsUsed === 'number' && !Number.isNaN(aiCreditsUsed)) {
+    db.prepare("UPDATE users SET ai_credits_used = ?, updated_at = datetime('now') WHERE id = ?").run(
+      Math.max(0, Math.floor(aiCreditsUsed)),
+      id
+    );
+  }
+
+  if (typeof newPassword === 'string' && newPassword.length > 0) {
+    if (newPassword.length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+    }
+    const hash = await bcrypt.hash(newPassword, 12);
+    db.prepare(
+      "UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(hash, id);
+    db.prepare("DELETE FROM sessions WHERE subject_id = ? AND subject_type = 'user'").run(id);
+  } else if (revokeSessions) {
+    db.prepare("DELETE FROM sessions WHERE subject_id = ? AND subject_type = 'user'").run(id);
+  }
+
+  const updated = db
+    .prepare(
+      `SELECT u.id, u.name, u.email, u.plan, u.ai_credits_used, u.created_at,
+              (SELECT COUNT(*) FROM biodata_profiles bp WHERE bp.user_id = u.id) as biodata_count
+       FROM users u WHERE u.id = ?`
+    )
+    .get(id);
+  return res.json({ ok: true, user: updated });
+});
+
+router.delete('/admin/users/:id', verifyCsrf, requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+  if (!existing) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+  db.prepare("DELETE FROM sessions WHERE subject_id = ? AND subject_type = 'user'").run(id);
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
   return res.json({ ok: true });
 });
 
@@ -1137,13 +1251,13 @@ router.patch('/admin/templates/:id', verifyCsrf, requireAdmin, (req, res) => {
   const id = String(req.params.id);
   const { tier, isActive } = req.body || {};
   if (tier && ['free', 'premium'].includes(tier)) {
-    db.prepare('UPDATE templates SET tier = ?, updated_at = datetime("now") WHERE id = ?').run(
+    db.prepare("UPDATE templates SET tier = ?, updated_at = datetime('now') WHERE id = ?").run(
       tier,
       id
     );
   }
   if (typeof isActive === 'boolean') {
-    db.prepare('UPDATE templates SET is_active = ?, updated_at = datetime("now") WHERE id = ?').run(
+    db.prepare("UPDATE templates SET is_active = ?, updated_at = datetime('now') WHERE id = ?").run(
       isActive ? 1 : 0,
       id
     );
@@ -1239,7 +1353,7 @@ router.patch('/admin/payments/:id', verifyCsrf, requireAdmin, (req, res) => {
   if (!['captured', 'failed', 'refunded'].includes(status)) {
     return res.status(400).json({ error: 'Invalid payment status.' });
   }
-  db.prepare('UPDATE payments SET status = ?, updated_at = datetime("now") WHERE id = ?').run(
+  db.prepare("UPDATE payments SET status = ?, updated_at = datetime('now') WHERE id = ?").run(
     status,
     id
   );

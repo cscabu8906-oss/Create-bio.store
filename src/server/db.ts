@@ -1,8 +1,13 @@
 import Database from 'better-sqlite3';
+import fs from 'fs';
 import path from 'path';
 import { BIODATA_TEMPLATES } from '../data/templates';
 
-const dbPath = path.resolve(process.cwd(), 'createbio.db');
+const configuredDbPath = (process.env.SQLITE_DB_PATH || process.env.DATABASE_PATH || '').trim();
+const dbPath = configuredDbPath
+  ? path.resolve(configuredDbPath)
+  : path.resolve(process.cwd(), 'createbio.db');
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
 
 db.pragma('journal_mode = WAL');
