@@ -20,6 +20,10 @@ interface SiteConfig {
   razorpayMode: string;
   adsenseGlobalEnabled: boolean;
   adsensePublisherId: string;
+  gaEnabled: boolean;
+  gaMeasurementId: string;
+  gscVerificationCode: string;
+  gscHtmlFileToken: string;
 }
 
 interface AdminProfile {
@@ -75,6 +79,10 @@ const DEFAULT_SITE: SiteConfig = {
   razorpayMode: 'test',
   adsenseGlobalEnabled: false,
   adsensePublisherId: '',
+  gaEnabled: false,
+  gaMeasurementId: '',
+  gscVerificationCode: '',
+  gscHtmlFileToken: '',
 };
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);

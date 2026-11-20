@@ -214,6 +214,10 @@ export function initDatabase(): void {
     premium_max_biodatas: '25',
     adsense_global_enabled: '0',
     adsense_publisher_id: '',
+    ga_enabled: process.env.GA_MEASUREMENT_ID ? '1' : '0',
+    ga_measurement_id: process.env.GA_MEASUREMENT_ID || '',
+    gsc_verification_code: process.env.GSC_VERIFICATION_CODE || '',
+    gsc_html_file_token: process.env.GSC_HTML_FILE_TOKEN || '',
     razorpay_mode: 'test',
     support_email: 'support@createbio.store',
   };

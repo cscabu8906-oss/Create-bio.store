@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, Plus, Trash2 } from 'lucide-react';
+import { BarChart3, CheckCircle2, Copy, ExternalLink, LogOut, Plus, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
@@ -70,7 +70,15 @@ interface AdminDashboardData {
   }>;
 }
 
-type AdminTab = 'settings' | 'users' | 'templates' | 'payments' | 'faqs' | 'ads' | 'messages';
+type AdminTab =
+  | 'settings'
+  | 'google'
+  | 'users'
+  | 'templates'
+  | 'payments'
+  | 'faqs'
+  | 'ads'
+  | 'messages';
 
 export const AdminDashboardPage: React.FC = () => {
   const { admin, authLoading, logoutAdmin, refreshConfig } = useApp();
@@ -81,6 +89,8 @@ export const AdminDashboardPage: React.FC = () => {
   const [settingsDraft, setSettingsDraft] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [copiedField, setCopiedField] = useState('');
+  const [verifyReport, setVerifyReport] = useState<string[]>([]);
 
   const [newFaqQ, setNewFaqQ] = useState('');
   const [newFaqA, setNewFaqA] = useState('');
@@ -274,6 +284,7 @@ export const AdminDashboardPage: React.FC = () => {
         {(
           [
             ['settings', 'Pricing, AI & Site Settings'],
+            ['google', 'Google Console & Analytics'],
             ['users', 'Users'],
             ['templates', 'Templates'],
             ['payments', 'Payments & Refunds'],
@@ -755,6 +766,304 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {data && tab === 'google' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSaveSettings}
+            className="rounded-xl border border-[#EAE0E2] bg-white p-6 space-y-6 text-sm"
+          >
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Google Analytics 4 */}
+              <div className="rounded-xl border border-[#EAE0E2] bg-[#FCF9F7] p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-lg bg-[#A30D3B]/10 text-[#A30D3B]">
+                      <BarChart3 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="font-semibold text-neutral-900">Google Analytics 4 (GA4)</h2>
+                      <p className="text-xs text-neutral-600">
+                        Tracks SPA page views, PDF downloads, and AI writing usage.
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded text-[11px] font-semibold border ${
+                      settingsDraft.ga_enabled === '1' && settingsDraft.ga_measurement_id
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-neutral-200 bg-white text-neutral-600'
+                    }`}
+                  >
+                    {settingsDraft.ga_enabled === '1' && settingsDraft.ga_measurement_id
+                      ? 'Active'
+                      : 'Not Configured'}
+                  </span>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="font-medium text-neutral-800">Analytics Tracking Status</span>
+                  <select
+                    value={settingsDraft.ga_enabled || '0'}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, ga_enabled: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+                  >
+                    <option value="0">Disabled</option>
+                    <option value="1">Enabled (Inject gtag.js across public pages)</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="font-medium text-neutral-800">
+                    GA4 Measurement ID
+                  </span>
+                  <input
+                    type="text"
+                    value={settingsDraft.ga_measurement_id || ''}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        ga_measurement_id: e.target.value,
+                      })
+                    }
+                    placeholder="G-XXXXXXXXXX"
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-xs"
+                  />
+                  <span className="text-[11px] text-neutral-500 block">
+                    Find this in Google Analytics &rarr; Admin &rarr; Data Streams &rarr; Web.
+                  </span>
+                </label>
+
+                <div className="rounded-lg border border-[#EAE0E2] bg-white p-3 text-xs text-neutral-600 space-y-1">
+                  <p className="font-semibold text-neutral-800">Tracked Events</p>
+                  <p>
+                    <code className="font-mono text-[#A30D3B]">page_view</code> (SPA route changes),{' '}
+                    <code className="font-mono text-[#A30D3B]">biodata_pdf_exported</code>,{' '}
+                    <code className="font-mono text-[#A30D3B]">ai_draft_generated</code>
+                  </p>
+                </div>
+              </div>
+
+              {/* Google Search Console */}
+              <div className="rounded-xl border border-[#EAE0E2] bg-[#FCF9F7] p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-lg bg-[#A30D3B]/10 text-[#A30D3B]">
+                      <Search className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="font-semibold text-neutral-900">Google Search Console</h2>
+                      <p className="text-xs text-neutral-600">
+                        Verify ownership via HTML meta tag or HTML file and submit your sitemap.
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded text-[11px] font-semibold border ${
+                      settingsDraft.gsc_verification_code || settingsDraft.gsc_html_file_token
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-neutral-200 bg-white text-neutral-600'
+                    }`}
+                  >
+                    {settingsDraft.gsc_verification_code || settingsDraft.gsc_html_file_token
+                      ? 'Ready to Verify'
+                      : 'Not Configured'}
+                  </span>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="font-medium text-neutral-800">
+                    Method 1: HTML Tag Verification Code
+                  </span>
+                  <input
+                    type="text"
+                    value={settingsDraft.gsc_verification_code || ''}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        gsc_verification_code: e.target.value,
+                      })
+                    }
+                    placeholder='Paste token or full <meta name="google-site-verification" ... /> tag'
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-xs"
+                  />
+                  <span className="text-[11px] text-neutral-500 block">
+                    Served server-side in static &lt;head&gt; HTML so Googlebots verify immediately.
+                  </span>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="font-medium text-neutral-800">
+                    Method 2: HTML Verification File (Optional)
+                  </span>
+                  <input
+                    type="text"
+                    value={settingsDraft.gsc_html_file_token || ''}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        gsc_html_file_token: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. google1a2b3c4d5e6f7a8b.html or token"
+                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-xs"
+                  />
+                  {settingsDraft.gsc_html_file_token && (
+                    <span className="text-[11px] text-emerald-700 block font-mono">
+                      Served at: /google
+                      {settingsDraft.gsc_html_file_token
+                        .replace(/^google/i, '')
+                        .replace(/\.html$/i, '')}
+                      .html
+                    </span>
+                  )}
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                className="px-6 py-2.5 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-sm font-semibold"
+              >
+                Save Google Integrations
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const results: string[] = [];
+                  try {
+                    const homeRes = await fetch('/');
+                    const homeHtml = await homeRes.text();
+                    results.push(
+                      homeHtml.includes('name="google-site-verification"')
+                        ? 'OK: <meta name="google-site-verification"> detected in server HTML'
+                        : 'Notice: No GSC meta verification tag currently active on /'
+                    );
+                    results.push(
+                      homeHtml.includes('googletagmanager.com/gtag/js')
+                        ? 'OK: GA4 gtag.js snippet detected in server HTML'
+                        : 'Notice: GA4 gtag.js currently disabled or missing Measurement ID'
+                    );
+                    const smRes = await fetch('/sitemap.xml');
+                    results.push(
+                      smRes.ok
+                        ? `OK: /sitemap.xml reachable (HTTP ${smRes.status})`
+                        : `Error: /sitemap.xml returned HTTP ${smRes.status}`
+                    );
+                    const token = (settingsDraft.gsc_html_file_token || '')
+                      .replace(/^google/i, '')
+                      .replace(/\.html$/i, '')
+                      .trim();
+                    if (token) {
+                      const fRes = await fetch(`/google${token}.html`);
+                      results.push(
+                        fRes.ok
+                          ? `OK: /google${token}.html verified (HTTP ${fRes.status})`
+                          : `Pending: Save changes first to enable /google${token}.html`
+                      );
+                    }
+                  } catch {
+                    results.push('Error: Unable to test live server endpoints.');
+                  }
+                  setVerifyReport(results);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#EAE0E2] text-sm font-medium hover:bg-[#FCF9F7]"
+              >
+                <CheckCircle2 className="w-4 h-4 text-[#A30D3B]" /> Verify Live Server Output
+              </button>
+            </div>
+
+            {verifyReport.length > 0 && (
+              <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-4 space-y-1.5 text-xs font-mono">
+                {verifyReport.map((line, i) => (
+                  <p
+                    key={i}
+                    className={
+                      line.startsWith('OK:')
+                        ? 'text-emerald-800'
+                        : line.startsWith('Error:')
+                          ? 'text-red-700'
+                          : 'text-neutral-700'
+                    }
+                  >
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
+          </form>
+
+          {/* Setup Checklist & Sitemap Copy */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white p-6 space-y-4 text-sm">
+            <h3 className="font-semibold text-neutral-900">
+              Setup Checklist for createbio.store
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-neutral-700">
+              <div className="rounded-lg border border-[#EAE0E2] p-4 space-y-2">
+                <p className="font-semibold text-[#650624]">
+                  1. Submit Sitemap in Google Search Console
+                </p>
+                <p>
+                  After saving your verification token above, verify your domain property inside
+                  Search Console and submit this sitemap URL:
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 rounded bg-[#FCF9F7] border border-[#EAE0E2] px-2.5 py-1.5 font-mono text-[11px]">
+                    {`${window.location.origin}/sitemap.xml`}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`${window.location.origin}/sitemap.xml`);
+                      setCopiedField('sitemap');
+                      window.setTimeout(() => setCopiedField(''), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#EAE0E2] hover:bg-[#FCF9F7]"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiedField === 'sitemap' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <a
+                  href="https://search.google.com/search-console"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[#A30D3B] font-medium hover:underline pt-1"
+                >
+                  Open Google Search Console <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <div className="rounded-lg border border-[#EAE0E2] p-4 space-y-2">
+                <p className="font-semibold text-[#650624]">
+                  2. Connect Google Analytics 4 Stream
+                </p>
+                <p>
+                  Create a Web Data Stream in Google Analytics for <code className="font-mono">createbio.store</code>, paste the{' '}
+                  <code className="font-mono">G-...</code> Measurement ID above, set Tracking Status
+                  to Enabled, and click Save.
+                </p>
+                <p className="text-neutral-500">
+                  Tip: You can also define <code className="font-mono">GA_MEASUREMENT_ID</code> and{' '}
+                  <code className="font-mono">GSC_VERIFICATION_CODE</code> as Hostinger environment
+                  variables.
+                </p>
+                <a
+                  href="https://analytics.google.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[#A30D3B] font-medium hover:underline pt-1"
+                >
+                  Open Google Analytics <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

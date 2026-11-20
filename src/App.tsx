@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { SiteHeader } from './components/layout/SiteHeader';
 import { SiteFooter } from './components/layout/SiteFooter';
+import { GoogleIntegrations } from './components/layout/GoogleIntegrations';
 import { HomePage } from './pages/HomePage';
 import { CreateBiodataPage } from './pages/CreateBiodataPage';
 import { SimpleBiodataPage } from './pages/SimpleBiodataPage';
@@ -42,6 +43,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppProvider>
+        <GoogleIntegrations />
         <div className="min-h-screen flex flex-col bg-white text-neutral-900">
           <SiteHeader />
           <main className="flex-1">

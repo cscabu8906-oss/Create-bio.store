@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { initDatabase } from './src/server/db';
+import { getSettingsMap, initDatabase } from './src/server/db';
 import apiRouter from './src/server/routes';
 import { BIODATA_TEMPLATES } from './src/data/templates';
 
@@ -584,6 +584,65 @@ async function startServer() {
     ].join('\n');
   };
 
+  const getGoogleIntegrationsConfig = () => {
+    const s = getSettingsMap();
+    const rawGaId = (s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '');
+    const gaId = /^(G|GT|AW)-[A-Z0-9]{4,20}$/.test(rawGaId) ? rawGaId : '';
+    const hasDbGaId = Boolean((s.ga_measurement_id || '').trim());
+    const gaEnabled = hasDbGaId
+      ? s.ga_enabled === '1'
+      : s.ga_enabled === '1' || Boolean((process.env.GA_MEASUREMENT_ID || '').trim());
+
+    let gscCode = (s.gsc_verification_code || process.env.GSC_VERIFICATION_CODE || '').trim();
+    const metaMatch = /content\s*=\s*["']([^"']+)["']/i.exec(gscCode);
+    if (metaMatch) gscCode = metaMatch[1].trim();
+    gscCode = gscCode.replace(/[^A-Za-z0-9._-]/g, '');
+
+    const rawFileToken = (s.gsc_html_file_token || process.env.GSC_HTML_FILE_TOKEN || '')
+      .trim()
+      .replace(/^.*\/+/, '')
+      .replace(/^google/i, '')
+      .replace(/\.html$/i, '')
+      .replace(/[^A-Za-z0-9_-]/g, '');
+
+    return { gaId, gaEnabled, gscCode, gscHtmlToken: rawFileToken };
+  };
+
+  const injectGoogleTags = (html: string): string => {
+    const { gaId, gaEnabled, gscCode } = getGoogleIntegrationsConfig();
+    const snippets: string[] = [];
+
+    if (gscCode && !html.includes('name="google-site-verification"')) {
+      snippets.push(`<meta name="google-site-verification" content="${gscCode}" />`);
+    }
+
+    if (gaEnabled && gaId && !html.includes(`data-ga-id="${gaId}"`)) {
+      snippets.push(
+        `<script>window.__CB_GA_SERVER_ID="${gaId}";window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}',{send_page_view:false});</script>`,
+        `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}" data-ga-id="${gaId}"></script>`
+      );
+    }
+
+    if (snippets.length === 0) return html;
+    return html.replace('</head>', `    ${snippets.join('\n    ')}\n  </head>`);
+  };
+
+  // Google Search Console HTML File Verification endpoint (/googleXXXXXXXXXXXXXXXX.html)
+  app.get(/^\/google([A-Za-z0-9_-]{6,64})\.html$/, (req, res, next) => {
+    const { gscHtmlToken } = getGoogleIntegrationsConfig();
+    const requestedToken = req.params[0];
+    if (gscHtmlToken && requestedToken === gscHtmlToken) {
+      return res
+        .status(200)
+        .type('text/html; charset=utf-8')
+        .send(`google-site-verification: google${requestedToken}.html`);
+    }
+    return next();
+  });
+
   const isProd =
     process.env.NODE_ENV === 'production' || import.meta.url.endsWith('server.js');
 
@@ -594,7 +653,7 @@ async function startServer() {
       appType: 'spa',
     });
 
-    // Agent discovery headers, Markdown negotiation, and genuine HTTP 404 in dev preview
+    // Agent discovery headers, Markdown negotiation, Google tag injection, and genuine HTTP 404 in dev preview
     app.use(async (req, res, next) => {
       if (
         (req.method === 'GET' || req.method === 'HEAD') &&
@@ -639,6 +698,19 @@ async function startServer() {
             .status(200)
             .type('text/markdown; charset=utf-8')
             .send(buildMarkdownForRoute(req.path, baseUrl));
+        }
+
+        const googleCfg = getGoogleIntegrationsConfig();
+        if (googleCfg.gscCode || (googleCfg.gaEnabled && googleCfg.gaId)) {
+          try {
+            const rawHtml = injectGoogleTags(
+              fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8')
+            );
+            const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+            return res.status(200).type('html').send(transformed);
+          } catch {
+            // Fall through to Vite middleware if transform fails
+          }
         }
       }
       return next();
@@ -705,6 +777,8 @@ async function startServer() {
             `<meta name="description" content="${meta.description}" />`
           );
       }
+
+      html = injectGoogleTags(html);
 
       return res.type('html').send(html);
     });

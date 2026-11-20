@@ -260,6 +260,14 @@ router.get('/config', (_req, res) => {
       razorpayMode: s.razorpay_mode || 'test',
       adsenseGlobalEnabled: s.adsense_global_enabled === '1',
       adsensePublisherId: s.adsense_publisher_id || '',
+      gaEnabled: Boolean((s.ga_measurement_id || '').trim())
+        ? s.ga_enabled === '1'
+        : s.ga_enabled === '1' || Boolean((process.env.GA_MEASUREMENT_ID || '').trim()),
+      gaMeasurementId: s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || '',
+      gscVerificationCode:
+        s.gsc_verification_code || process.env.GSC_VERIFICATION_CODE || '',
+      gscHtmlFileToken:
+        s.gsc_html_file_token || process.env.GSC_HTML_FILE_TOKEN || '',
     },
     pricing: {
       currency: s.currency || 'INR',
@@ -1158,6 +1166,10 @@ router.put('/admin/settings', verifyCsrf, requireAdmin, (req, res) => {
     'premium_max_biodatas',
     'adsense_global_enabled',
     'adsense_publisher_id',
+    'ga_enabled',
+    'ga_measurement_id',
+    'gsc_verification_code',
+    'gsc_html_file_token',
     'razorpay_mode',
     'support_email',
   ]);
@@ -1166,10 +1178,27 @@ router.put('/admin/settings', verifyCsrf, requireAdmin, (req, res) => {
      VALUES (?, ?, datetime('now'))
      ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = datetime('now')`
   );
-  for (const [k, v] of Object.entries(updates)) {
-    if (allowedKeys.has(k)) {
-      stmt.run(k, String(v ?? ''));
+  for (const [k, rawVal] of Object.entries(updates)) {
+    if (!allowedKeys.has(k)) continue;
+    let val = String(rawVal ?? '').trim();
+    if (k === 'ga_measurement_id' && val) {
+      val = val.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (!/^(G|GT|AW)-[A-Z0-9]{4,20}$/.test(val)) {
+        return res.status(400).json({
+          error: 'Invalid Google Analytics Measurement ID format (expected e.g. G-XXXXXXXXXX).',
+        });
+      }
     }
+    if (k === 'gsc_verification_code' && val) {
+      const metaMatch = /content\s*=\s*["']([^"']+)["']/i.exec(val);
+      if (metaMatch) val = metaMatch[1].trim();
+      val = val.replace(/[^A-Za-z0-9._-]/g, '');
+    }
+    if (k === 'gsc_html_file_token' && val) {
+      val = val.replace(/^.*\/+/, '').replace(/^google/i, '').replace(/\.html$/i, '');
+      val = val.replace(/[^A-Za-z0-9_-]/g, '');
+    }
+    stmt.run(k, val);
   }
   return res.json({ ok: true });
 });

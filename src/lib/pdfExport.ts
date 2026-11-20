@@ -1,5 +1,6 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
+import { trackAnalyticsEvent } from './analytics';
 
 /**
  * Exports an A4 DOM node (794x1123) into a high-resolution A4 PDF file.
@@ -36,4 +37,5 @@ export async function exportBiodataToPdf(elementId: string, fileName: string): P
       .replace(/^-|-$/g, '') || 'marriage-biodata';
 
   pdf.save(`${safeName}-createbio.pdf`);
+  trackAnalyticsEvent('biodata_pdf_exported', { element_id: elementId });
 }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RefreshCw, Check, Copy, AlertCircle } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { trackAnalyticsEvent } from '../../lib/analytics';
 import { useApp } from '../../context/AppContext';
 import type { AiLanguage, AiStyleTone, AiTaskType, BiodataContent } from '../../types/biodata';
 
@@ -75,6 +76,11 @@ export const AiWriterPanel: React.FC<AiWriterPanelProps> = ({
         }),
       });
       setGeneratedText(res.text);
+      trackAnalyticsEvent('ai_draft_generated', {
+        task_type: taskType,
+        language,
+        style_tone: styleTone,
+      });
       if (user) {
         await refreshUser();
       }
