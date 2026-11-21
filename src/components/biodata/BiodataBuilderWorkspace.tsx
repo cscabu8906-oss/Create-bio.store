@@ -802,21 +802,7 @@ export const BiodataBuilderWorkspace: React.FC<BuilderWorkspaceProps> = ({
                     className="w-full rounded-lg border border-[#EAE0E2] px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-neutral-800">Food Preferences</span>
-                  <select
-                    value={data.lifestyle.foodPreferences}
-                    onChange={(e) => updateLifestyle('foodPreferences', e.target.value)}
-                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
-                  >
-                    <option value="Vegetarian">Vegetarian</option>
-                    <option value="Eggetarian">Eggetarian</option>
-                    <option value="Non-Vegetarian">Non-Vegetarian</option>
-                    <option value="Vegan">Vegan</option>
-                    <option value="Jain">Jain</option>
-                  </select>
-                </label>
-                <label className="space-y-1">
+                <label className="space-y-1 sm:col-span-2">
                   <span className="font-medium text-neutral-800">Languages Known</span>
                   <input
                     type="text"

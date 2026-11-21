@@ -41,7 +41,6 @@ const LABELS: Record<
     familyLocation: string;
     hobbies: string;
     interests: string;
-    diet: string;
     languages: string;
     aboutMe: string;
     partnerPref: string;
@@ -82,7 +81,6 @@ const LABELS: Record<
     familyLocation: 'Family Residence',
     hobbies: 'Hobbies',
     interests: 'Interests',
-    diet: 'Food Preference',
     languages: 'Languages Known',
     aboutMe: 'About Me',
     partnerPref: 'Partner Expectations',
@@ -122,7 +120,6 @@ const LABELS: Record<
     familyLocation: 'পরিবারের নিবাস',
     hobbies: 'শখ',
     interests: 'আগ্রহ',
-    diet: 'খাদ্যাভ্যাস',
     languages: 'জানা ভাষা',
     aboutMe: 'আমার সম্পর্কে',
     partnerPref: 'জীবনসঙ্গী প্রত্যাশা',
@@ -162,7 +159,6 @@ const LABELS: Record<
     familyLocation: 'निवास स्थान',
     hobbies: 'शौक',
     interests: 'रुचियां',
-    diet: 'खान-पान',
     languages: 'भाषाएं',
     aboutMe: 'मेरे बारे में',
     partnerPref: 'जीवनसाथी अपेक्षाएं',
@@ -365,7 +361,6 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
   const lifestyleRows = filterRows([
     [L.hobbies, lifestyle.hobbies],
     [L.interests, lifestyle.interests],
-    [L.diet, lifestyle.foodPreferences],
     [L.languages, lifestyle.languagesKnown],
   ]);
 

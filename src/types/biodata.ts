@@ -82,7 +82,7 @@ export interface FamilyDetails {
 export interface LifestyleDetails {
   hobbies: string;
   interests: string;
-  foodPreferences: string;
+  foodPreferences?: string;
   languagesKnown: string;
   aboutMe: string;
   partnerPreferences?: string;

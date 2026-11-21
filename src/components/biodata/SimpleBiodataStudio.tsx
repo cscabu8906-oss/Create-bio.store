@@ -279,7 +279,6 @@ export const SimpleBiodataStudio: React.FC = () => {
       },
       lifestyle: {
         ...DEFAULT_BIODATA_CONTENT.lifestyle,
-        foodPreferences: '',
       },
       contact: {
         ...DEFAULT_BIODATA_CONTENT.contact,

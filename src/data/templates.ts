@@ -37,7 +37,6 @@ export const DEFAULT_BIODATA_CONTENT: BiodataContent = {
   lifestyle: {
     hobbies: '',
     interests: '',
-    foodPreferences: 'Vegetarian',
     languagesKnown: '',
     aboutMe: '',
     partnerPreferences: '',
@@ -90,7 +89,6 @@ export const SAMPLE_BIODATA_CONTENT: BiodataContent = {
   lifestyle: {
     hobbies: 'Classical acoustic guitar, landscape photography, long-distance running',
     interests: 'Modern architecture, Indian classical music, culinary travel',
-    foodPreferences: 'Non-Vegetarian (occasional)',
     languagesKnown: 'English, Bengali, Hindi',
     aboutMe:
       'A thoughtful and grounded professional who values intellectual curiosity, warmth in family relationships, and mutual respect. Outside of work, I enjoy weekend cycling trails, reading contemporary fiction, and spending quiet evenings with close family.',
