@@ -72,11 +72,20 @@ export const AdminLoginPage: React.FC = () => {
       />
 
       <div className="rounded-2xl border border-[#EAE0E2] bg-white p-7 space-y-6 shadow-sm">
-        <div className="flex items-center gap-2.5 text-[#650624]">
-          <Shield className="w-5 h-5" />
-          <h1 className="font-display text-3xl font-bold">
-            {needsSetup ? 'First-Time Admin Setup' : 'Administrator Login'}
-          </h1>
+        <div className="space-y-3">
+          <img
+            src="/assets/aistudio/CreateBio_Store_Logo_with_Profile_Checkmark_903b263a.png"
+            alt="createbio.store"
+            width={126}
+            height={42}
+            className="h-9 w-auto object-contain"
+          />
+          <div className="flex items-center gap-2.5 text-[#650624]">
+            <Shield className="w-5 h-5" />
+            <h1 className="font-display text-3xl font-bold">
+              {needsSetup ? 'First-Time Admin Setup' : 'Administrator Login'}
+            </h1>
+          </div>
         </div>
 
         <p className="text-xs text-neutral-600 leading-relaxed">

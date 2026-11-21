@@ -104,7 +104,14 @@ export const LoginPage: React.FC = () => {
       />
 
       <div className="rounded-2xl border border-[#EAE0E2] bg-white p-7 space-y-6 shadow-sm">
-        <div className="space-y-1.5">
+        <div className="space-y-2.5">
+          <img
+            src="/assets/aistudio/CreateBio_Store_Logo_with_Profile_Checkmark_903b263a.png"
+            alt="createbio.store"
+            width={126}
+            height={42}
+            className="h-9 w-auto object-contain"
+          />
           <h1 className="font-display text-3xl font-bold text-[#650624]">
             {mode === 'login'
               ? 'Sign In to CreateBio'

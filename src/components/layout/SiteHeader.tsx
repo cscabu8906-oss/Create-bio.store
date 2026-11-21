@@ -4,7 +4,7 @@ import { Menu, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
 export const SiteHeader: React.FC = () => {
-  const { user } = useApp();
+  const { user, site } = useApp();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -22,12 +22,19 @@ export const SiteHeader: React.FC = () => {
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#EAE0E2] no-print">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-line Brand Wordmark */}
+        {/* Zone 1: Brand Logo */}
         <Link
           to="/"
-          className="font-display text-2xl font-bold tracking-tight text-[#650624] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#A30D3B]"
+          aria-label={`${site.siteName || 'CreateBio'} — Home`}
+          className="inline-flex items-center shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#A30D3B]"
         >
-          CreateBio
+          <img
+            src="/assets/aistudio/CreateBio_Store_Logo_with_Profile_Checkmark_903b263a.png"
+            alt={site.siteName || 'createbio.store'}
+            width={132}
+            height={44}
+            className="h-9 sm:h-10 w-auto object-contain"
+          />
         </Link>
 
         {/* Zone 2: Concise single-line navigation links */}
