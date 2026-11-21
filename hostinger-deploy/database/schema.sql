@@ -256,6 +256,9 @@ INSERT IGNORE INTO `website_settings` (`setting_key`, `setting_value`) VALUES
 ('gsc_verification_code', 'EJFxlagt7XP9E0DbvBeJtDR5T-KKZmH9sT3pdAImmoQ'),
 ('gsc_html_file_token', ''),
 ('razorpay_mode', 'test'),
-('support_email', 'support@createbio.store');
+('support_email', 'support@createbio.store'),
+('whatsapp_enabled', '1'),
+('whatsapp_number', ''),
+('whatsapp_message', 'Hi CreateBio Support, I need help with my biodata.');
 
 SET FOREIGN_KEY_CHECKS = 1;

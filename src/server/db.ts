@@ -681,6 +681,9 @@ export async function initDatabase(): Promise<void> {
     gsc_html_file_token: process.env.GSC_HTML_FILE_TOKEN || '',
     razorpay_mode: 'test',
     support_email: 'support@createbio.store',
+    whatsapp_enabled: '1',
+    whatsapp_number: (process.env.SUPPORT_WHATSAPP_NUMBER || '').replace(/\D/g, ''),
+    whatsapp_message: 'Hi CreateBio Support, I need help with my biodata.',
   };
 
   for (const [k, v] of Object.entries(defaultSettings)) {

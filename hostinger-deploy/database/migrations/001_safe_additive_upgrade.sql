@@ -72,4 +72,7 @@ INSERT IGNORE INTO `website_settings` (`setting_key`, `setting_value`) VALUES
 ('ga_enabled', '1'),
 ('ga_measurement_id', 'G-QZXZEYDCM3'),
 ('gsc_verification_code', 'EJFxlagt7XP9E0DbvBeJtDR5T-KKZmH9sT3pdAImmoQ'),
-('gsc_html_file_token', '');
+('gsc_html_file_token', ''),
+('whatsapp_enabled', '1'),
+('whatsapp_number', ''),
+('whatsapp_message', 'Hi CreateBio Support, I need help with my biodata.');

@@ -50,6 +50,40 @@ export const ContactPage: React.FC = () => {
         </p>
       </div>
 
+      {site.whatsappEnabled && (
+        <div className="rounded-2xl border border-[#1DA851]/30 bg-[#F2FBF5] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-xl font-bold text-[#14532D]">
+              WhatsApp Support Option
+            </h2>
+            <p className="text-xs text-neutral-700 max-w-xl">
+              {site.whatsappNumber
+                ? 'Need fast help with portrait cropping, PDF export, or Premium membership? Start a direct WhatsApp conversation with our support team.'
+                : 'Quick support desk is active. Send your inquiry below or configure your WhatsApp number in the Admin Console to enable direct one-click wa.me chat.'}
+            </p>
+          </div>
+          {site.whatsappNumber ? (
+            <a
+              href={`https://wa.me/${site.whatsappNumber.replace(/\D/g, '')}?text=${encodeURIComponent(
+                site.whatsappMessage || 'Hi CreateBio Support, I need help with my biodata.'
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1DA851] hover:bg-[#168A40] text-white text-xs font-semibold transition-colors"
+            >
+              Chat on WhatsApp
+            </a>
+          ) : (
+            <a
+              href={`mailto:${site.supportEmail}`}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-[#1DA851]/40 bg-white text-[#14532D] hover:bg-emerald-50 text-xs font-semibold transition-colors"
+            >
+              Email {site.supportEmail}
+            </a>
+          )}
+        </div>
+      )}
+
       <div className="rounded-2xl border border-[#EAE0E2] bg-white p-6 sm:p-8">
         {status && (
           <div className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">

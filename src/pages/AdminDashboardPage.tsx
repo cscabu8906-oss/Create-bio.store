@@ -696,6 +696,46 @@ export const AdminDashboardPage: React.FC = () => {
               </select>
             </label>
 
+            <label className="space-y-1">
+              <span className="font-medium">WhatsApp Support Widget</span>
+              <select
+                value={settingsDraft.whatsapp_enabled ?? '1'}
+                onChange={(e) =>
+                  setSettingsDraft({ ...settingsDraft, whatsapp_enabled: e.target.value })
+                }
+                className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+              >
+                <option value="1">Enabled (Visible on site &amp; Contact page)</option>
+                <option value="0">Disabled</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium">WhatsApp Number (Country Code + Digits)</span>
+              <input
+                type="text"
+                value={settingsDraft.whatsapp_number || ''}
+                onChange={(e) =>
+                  setSettingsDraft({ ...settingsDraft, whatsapp_number: e.target.value })
+                }
+                placeholder="e.g. 919876543210"
+                className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2 font-mono text-xs"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium">Default WhatsApp Greeting</span>
+              <input
+                type="text"
+                value={settingsDraft.whatsapp_message || ''}
+                onChange={(e) =>
+                  setSettingsDraft({ ...settingsDraft, whatsapp_message: e.target.value })
+                }
+                placeholder="Hi CreateBio Support, I need help with my biodata."
+                className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2"
+              />
+            </label>
+
             <label className="space-y-1 md:col-span-3">
               <span className="font-medium">Homepage Hero Headline</span>
               <input

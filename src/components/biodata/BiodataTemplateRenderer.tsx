@@ -38,10 +38,6 @@ const LABELS: Record<
     experience: string;
     father: string;
     mother: string;
-    brothers: string;
-    sisters: string;
-    familyType: string;
-    familyValues: string;
     familyLocation: string;
     hobbies: string;
     interests: string;
@@ -83,10 +79,6 @@ const LABELS: Record<
     experience: 'Experience',
     father: "Father's Name & Occupation",
     mother: "Mother's Name & Occupation",
-    brothers: 'Brothers',
-    sisters: 'Sisters',
-    familyType: 'Family Type',
-    familyValues: 'Family Values',
     familyLocation: 'Family Residence',
     hobbies: 'Hobbies',
     interests: 'Interests',
@@ -127,10 +119,6 @@ const LABELS: Record<
     experience: 'অভিজ্ঞতা',
     father: 'পিতার নাম ও পেশা',
     mother: 'মাতার নাম ও পেশা',
-    brothers: 'ভাই',
-    sisters: 'বোন',
-    familyType: 'পরিবারের ধরন',
-    familyValues: 'পারিবারিক মূল্যবোধ',
     familyLocation: 'পরিবারের নিবাস',
     hobbies: 'শখ',
     interests: 'আগ্রহ',
@@ -171,10 +159,6 @@ const LABELS: Record<
     experience: 'अनुभव',
     father: 'पिता का नाम व व्यवसाय',
     mother: 'माता का नाम व व्यवसाय',
-    brothers: 'भाई',
-    sisters: 'बहन',
-    familyType: 'परिवार का प्रकार',
-    familyValues: 'पारिवारिक मूल्य',
     familyLocation: 'निवास स्थान',
     hobbies: 'शौक',
     interests: 'रुचियां',
@@ -375,10 +359,6 @@ export const BiodataTemplateRenderer: React.FC<RendererProps> = ({
   const familyRows = filterRows([
     [L.father, fatherFull],
     [L.mother, motherFull],
-    [L.brothers, family.brothersCount],
-    [L.sisters, family.sistersCount],
-    [L.familyType, family.familyType],
-    [L.familyValues, family.familyValues],
     [L.familyLocation, family.familyLocation],
   ]);
 

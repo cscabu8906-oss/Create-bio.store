@@ -276,10 +276,6 @@ export const SimpleBiodataStudio: React.FC = () => {
       },
       family: {
         ...DEFAULT_BIODATA_CONTENT.family,
-        brothersCount: '',
-        sistersCount: '',
-        familyType: '',
-        familyValues: '',
       },
       lifestyle: {
         ...DEFAULT_BIODATA_CONTENT.lifestyle,

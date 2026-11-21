@@ -32,10 +32,6 @@ export const DEFAULT_BIODATA_CONTENT: BiodataContent = {
     fatherOccupation: '',
     motherName: '',
     motherOccupation: '',
-    brothersCount: '0',
-    sistersCount: '0',
-    familyType: 'Nuclear Family',
-    familyValues: 'Moderate',
     familyLocation: '',
   },
   lifestyle: {
@@ -89,10 +85,6 @@ export const SAMPLE_BIODATA_CONTENT: BiodataContent = {
     fatherOccupation: 'Retired Chief Civil Engineer, PWD',
     motherName: 'Ananya Chatterjee',
     motherOccupation: 'Senior Literature Lecturer',
-    brothersCount: '1 (Married, Software Architect in Pune)',
-    sistersCount: '0',
-    familyType: 'Nuclear Family',
-    familyValues: 'Progressive yet rooted in cultural traditions',
     familyLocation: 'Salt Lake, Kolkata, West Bengal',
   },
   lifestyle: {

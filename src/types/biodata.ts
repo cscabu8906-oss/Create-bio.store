@@ -72,10 +72,10 @@ export interface FamilyDetails {
   fatherOccupation: string;
   motherName: string;
   motherOccupation: string;
-  brothersCount: string;
-  sistersCount: string;
-  familyType: string;
-  familyValues: string;
+  brothersCount?: string;
+  sistersCount?: string;
+  familyType?: string;
+  familyValues?: string;
   familyLocation: string;
 }
 

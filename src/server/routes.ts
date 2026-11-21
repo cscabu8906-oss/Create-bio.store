@@ -342,6 +342,9 @@ router.get(
         heroHeadline: s.hero_headline || 'Your Story. Your Biodata. Beautifully Created.',
         heroSubheadline: s.hero_subheadline || '',
         supportEmail: s.support_email || 'support@createbio.store',
+        whatsappEnabled: s.whatsapp_enabled !== '0',
+        whatsappNumber: (s.whatsapp_number || process.env.SUPPORT_WHATSAPP_NUMBER || '').replace(/\D/g, ''),
+        whatsappMessage: s.whatsapp_message || 'Hi CreateBio Support, I need help with my biodata.',
         razorpayMode: s.razorpay_mode || 'test',
         adsenseGlobalEnabled: s.adsense_global_enabled === '1',
         adsensePublisherId: s.adsense_publisher_id || '',
@@ -1802,10 +1805,27 @@ router.put(
       'gsc_html_file_token',
       'razorpay_mode',
       'support_email',
+      'whatsapp_enabled',
+      'whatsapp_number',
+      'whatsapp_message',
     ]);
     for (const [k, rawVal] of Object.entries(updates)) {
       if (!allowedKeys.has(k)) continue;
       let val = String(rawVal ?? '').trim();
+      if (k === 'whatsapp_number') {
+        val = val.replace(/\D/g, '');
+        if (val && (val.length < 7 || val.length > 15)) {
+          return res.status(400).json({
+            error: 'WhatsApp number must include country code (7 to 15 digits, e.g. 919876543210).',
+          });
+        }
+      }
+      if (k === 'whatsapp_enabled') {
+        val = val === '0' ? '0' : '1';
+      }
+      if (k === 'whatsapp_message') {
+        val = val.slice(0, 300);
+      }
       if (k === 'ga_measurement_id' && val) {
         val = val.toUpperCase().replace(/[^A-Z0-9-]/g, '');
         if (!/^(G|GT|AW)-[A-Z0-9]{4,20}$/.test(val)) {

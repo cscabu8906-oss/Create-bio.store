@@ -5,6 +5,7 @@ import { AppProvider, formatSessionCountdown, useApp } from './context/AppContex
 import { SiteHeader } from './components/layout/SiteHeader';
 import { SiteFooter } from './components/layout/SiteFooter';
 import { GoogleIntegrations } from './components/layout/GoogleIntegrations';
+import { WhatsAppSupportWidget } from './components/layout/WhatsAppSupportWidget';
 import { HomePage } from './pages/HomePage';
 import { CreateBiodataPage } from './pages/CreateBiodataPage';
 import { SimpleBiodataPage } from './pages/SimpleBiodataPage';
@@ -220,6 +221,7 @@ export default function App() {
             </Routes>
           </main>
           <SiteFooter />
+          <WhatsAppSupportWidget />
         </div>
       </AppProvider>
     </BrowserRouter>

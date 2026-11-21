@@ -14,16 +14,36 @@ export const SiteFooter: React.FC = () => {
               {site.siteName}
             </Link>
             <p className="text-sm text-neutral-600 leading-relaxed max-w-xs">{site.tagline}</p>
-            <p className="text-xs text-neutral-500">
-              Domain: createbio.store
-              <br />
-              Support:{' '}
-              <a
-                href={`mailto:${site.supportEmail}`}
-                className="text-[#A30D3B] hover:underline font-medium"
-              >
-                {site.supportEmail}
-              </a>
+            <p className="text-xs text-neutral-500 space-y-1">
+              <span className="block">Domain: createbio.store</span>
+              <span className="block">
+                Support:{' '}
+                <a
+                  href={`mailto:${site.supportEmail}`}
+                  className="text-[#A30D3B] hover:underline font-medium"
+                >
+                  {site.supportEmail}
+                </a>
+              </span>
+              {site.whatsappEnabled && (
+                <span className="block">
+                  WhatsApp:{' '}
+                  {site.whatsappNumber ? (
+                    <a
+                      href={`https://wa.me/${site.whatsappNumber.replace(/\D/g, '')}?text=${encodeURIComponent(site.whatsappMessage || 'Hi CreateBio Support')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#168A40] hover:underline font-medium"
+                    >
+                      Chat on WhatsApp
+                    </a>
+                  ) : (
+                    <Link to="/contact" className="text-[#168A40] hover:underline font-medium">
+                      WhatsApp Support Desk
+                    </Link>
+                  )}
+                </span>
+              )}
             </p>
           </div>
 

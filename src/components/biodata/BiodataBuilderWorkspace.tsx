@@ -740,50 +740,6 @@ export const BiodataBuilderWorkspace: React.FC<BuilderWorkspaceProps> = ({
                     className="w-full rounded-lg border border-[#EAE0E2] px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-neutral-800">Number of Brothers</span>
-                  <input
-                    type="text"
-                    value={data.family.brothersCount}
-                    onChange={(e) => updateFamily('brothersCount', e.target.value)}
-                    placeholder="e.g., 1 (Unmarried)"
-                    className="w-full rounded-lg border border-[#EAE0E2] px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-neutral-800">Number of Sisters</span>
-                  <input
-                    type="text"
-                    value={data.family.sistersCount}
-                    onChange={(e) => updateFamily('sistersCount', e.target.value)}
-                    placeholder="e.g., 1 (Married)"
-                    className="w-full rounded-lg border border-[#EAE0E2] px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-neutral-800">Family Type</span>
-                  <select
-                    value={data.family.familyType}
-                    onChange={(e) => updateFamily('familyType', e.target.value)}
-                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
-                  >
-                    <option value="Nuclear Family">Nuclear Family</option>
-                    <option value="Joint Family">Joint Family</option>
-                    <option value="Extended Family">Extended Family</option>
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-neutral-800">Family Values</span>
-                  <select
-                    value={data.family.familyValues}
-                    onChange={(e) => updateFamily('familyValues', e.target.value)}
-                    className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3.5 py-2.5 focus:border-[#A30D3B] focus:outline-none"
-                  >
-                    <option value="Traditional">Traditional</option>
-                    <option value="Moderate">Moderate</option>
-                    <option value="Liberal / Progressive">Liberal / Progressive</option>
-                  </select>
-                </label>
                 <label className="space-y-1 sm:col-span-2">
                   <span className="font-medium text-neutral-800">Family Location / Hometown</span>
                   <input

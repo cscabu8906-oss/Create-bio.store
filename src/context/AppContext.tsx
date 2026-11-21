@@ -28,6 +28,9 @@ interface SiteConfig {
   heroHeadline: string;
   heroSubheadline: string;
   supportEmail: string;
+  whatsappEnabled: boolean;
+  whatsappNumber: string;
+  whatsappMessage: string;
   razorpayMode: string;
   adsenseGlobalEnabled: boolean;
   adsensePublisherId: string;
@@ -95,6 +98,9 @@ const DEFAULT_SITE: SiteConfig = {
   heroSubheadline:
     'Compose culturally respectful, print-ready A4 personal, career, and family biodatas in English, Bengali, or Hindi with curated templates and an AI writing assistant.',
   supportEmail: 'support@createbio.store',
+  whatsappEnabled: true,
+  whatsappNumber: '',
+  whatsappMessage: 'Hi CreateBio Support, I need help with my biodata.',
   razorpayMode: 'test',
   adsenseGlobalEnabled: false,
   adsensePublisherId: '',
