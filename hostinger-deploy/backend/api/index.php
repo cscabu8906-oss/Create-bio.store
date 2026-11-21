@@ -665,7 +665,10 @@ if ($route === 'ai/generate' && $method === 'POST') {
     if (empty($body['aiConsent'])) {
         jsonOut(400, ['error' => 'Explicit consent is required before sending biodata details to AI.']);
     }
-    $apiKey = $config['gemini_api_key'] ?? '';
+    $apiKey = trim((string)($config['gemini_api_key'] ?? ''));
+    if ($apiKey === '' || $apiKey === 'REPLACE_WITH_GEMINI_API_KEY') {
+        jsonOut(503, ['error' => 'Gemini API key is not configured on the server.']);
+    }
     $primaryModel = $config['gemini_model'] ?? 'gemini-4-hydrogen';
     $models = array_values(array_unique([$primaryModel, 'gemini-3.1-flash-lite']));
 
@@ -684,7 +687,7 @@ if ($route === 'ai/generate' && $method === 'POST') {
     ];
 
     $text = '';
-    $lastErr = 'The AI writing service is temporarily busy.';
+    $lastErr = 'The AI writing service is temporarily busy. Please try again.';
     foreach ($models as $model) {
         $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($apiKey);
         $ch = curl_init($endpoint);
@@ -693,7 +696,8 @@ if ($route === 'ai/generate' && $method === 'POST') {
             CURLOPT_POST => true,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
             CURLOPT_POSTFIELDS => json_encode($payload),
-            CURLOPT_TIMEOUT => 25,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 12,
         ]);
         $resp = curl_exec($ch);
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -707,7 +711,7 @@ if ($route === 'ai/generate' && $method === 'POST') {
             if (!empty($errDec['error']['message'])) $lastErr = (string)$errDec['error']['message'];
         }
     }
-    if ($text === '') jsonOut(502, ['error' => $lastErr]);
+    if ($text === '') jsonOut(503, ['error' => $lastErr]);
     jsonOut(200, ['text' => $text]);
 }
 

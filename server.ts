@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import cookieParser from 'cookie-parser';
-import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -7,8 +7,6 @@ import { startBackupScheduler } from './src/server/backup';
 import { getSettingsMap, initDatabase } from './src/server/db';
 import apiRouter from './src/server/routes';
 import { BIODATA_TEMPLATES } from './src/data/templates';
-
-dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
 

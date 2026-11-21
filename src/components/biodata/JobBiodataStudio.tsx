@@ -300,6 +300,7 @@ export const JobBiodataStudio: React.FC<JobBiodataStudioProps> = ({
       };
       const res = await apiRequest<{ text: string }>('/api/ai/generate', {
         method: 'POST',
+        retryOnGateway: true,
         body: JSON.stringify({
           taskType: 'job_objective',
           styleTone: 'Professional',

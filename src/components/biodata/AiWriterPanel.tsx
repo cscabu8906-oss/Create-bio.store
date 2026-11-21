@@ -66,6 +66,7 @@ export const AiWriterPanel: React.FC<AiWriterPanelProps> = ({
 
       const res = await apiRequest<{ text: string; creditsUsed: number }>('/api/ai/generate', {
         method: 'POST',
+        retryOnGateway: true,
         body: JSON.stringify({
           taskType,
           styleTone,

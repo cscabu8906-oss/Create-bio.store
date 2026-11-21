@@ -20,7 +20,7 @@ import {
   todaySql,
   upsertSetting,
 } from './db';
-import { generateBiodataCopy } from './gemini';
+import { AiServiceError, generateBiodataCopy } from './gemini';
 import {
   deleteUserFile,
   getUserFileById,
@@ -1074,7 +1074,7 @@ router.post(
     }
 
     const s = await getSettingsMap();
-    const guestKey = req.ip || 'guest';
+    const guestKey = String(req.ip || 'guest').slice(0, 80);
 
     if (req.authUser) {
       const limit =
@@ -1132,9 +1132,10 @@ router.post(
         creditsUsed: updatedCreditsUsed,
       });
     } catch (err) {
+      const statusCode = err instanceof AiServiceError ? err.statusCode : 503;
       const message =
         err instanceof Error ? err.message : 'Unable to generate biodata copy right now.';
-      return res.status(502).json({ error: message });
+      return res.status(statusCode).json({ error: message });
     }
   })
 );

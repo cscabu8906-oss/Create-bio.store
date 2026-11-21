@@ -1914,6 +1914,29 @@ export const AdminDashboardPage: React.FC = () => {
 
       {data && tab === 'backups' && (
         <div className="space-y-6">
+          {backupOverview && backupOverview.summary.dbEngine !== 'mysql' && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>Action Recommended: Connect Hostinger MySQL for Permanent Storage</span>
+              </div>
+              <p>
+                This instance is currently using local SQLite at{' '}
+                <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
+                  {backupOverview.summary.dbLocation}
+                </code>
+                . To guarantee all users, admins, biodatas, and settings stay permanently on your
+                Hostinger server across every code deployment, set{' '}
+                <code className="font-mono">MYSQL_HOST</code>,{' '}
+                <code className="font-mono">MYSQL_DATABASE</code>,{' '}
+                <code className="font-mono">MYSQL_USER</code>, and{' '}
+                <code className="font-mono">MYSQL_PASSWORD</code> in{' '}
+                <strong>Hostinger hPanel &rarr; Node.js &rarr; Environment Variables</strong> (or in{' '}
+                <code className="font-mono">../createbio-storage/.env</code>).
+              </p>
+            </div>
+          )}
+
           {/* Backup Summary KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
@@ -1949,7 +1972,7 @@ export const AdminDashboardPage: React.FC = () => {
 
             <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
               <div className="flex items-center justify-between text-xs text-neutral-500">
-                <span>Database Backup Status</span>
+                <span>Database Storage Status</span>
                 <Database className="w-4 h-4 text-[#650624]" />
               </div>
               <p className="font-display text-lg font-bold text-neutral-900 capitalize">
@@ -1957,7 +1980,7 @@ export const AdminDashboardPage: React.FC = () => {
                   ? 'Hostinger MySQL'
                   : 'SQLite (Local)'}
               </p>
-              <p className="text-xs text-neutral-600">
+              <p className="text-xs text-neutral-600 truncate" title={backupOverview?.summary.dbLocation}>
                 Status:{' '}
                 <span className="font-semibold text-emerald-800">
                   {backupOverview?.summary.dbBackupStatus === 'verified'

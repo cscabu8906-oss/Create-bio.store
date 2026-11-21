@@ -1,8 +1,15 @@
+import dotenv from 'dotenv';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import mysql, { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import path from 'path';
 import { BIODATA_TEMPLATES } from '../data/templates';
+
+dotenv.config();
+const externalEnvPath = path.resolve(process.cwd(), '..', 'createbio-storage', '.env');
+if (fs.existsSync(externalEnvPath)) {
+  dotenv.config({ path: externalEnvPath, override: false });
+}
 
 const mysqlHost = (process.env.MYSQL_HOST || process.env.DB_HOST || '').trim();
 const mysqlPort = Number(process.env.MYSQL_PORT || process.env.DB_PORT || 3306);

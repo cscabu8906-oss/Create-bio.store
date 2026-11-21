@@ -304,6 +304,7 @@ export const SimpleBiodataStudio: React.FC = () => {
       };
       const res = await apiRequest<{ text: string }>('/api/ai/generate', {
         method: 'POST',
+        retryOnGateway: true,
         body: JSON.stringify({
           taskType: 'about_me',
           styleTone: 'Modern',

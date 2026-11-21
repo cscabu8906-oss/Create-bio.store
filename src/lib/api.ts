@@ -50,17 +50,26 @@ function formatProxyError(status: number, rawText?: string): string {
   return cleaned ? `${cleaned} (${status})` : `Request failed (${status})`;
 }
 
+export interface ApiRequestOptions extends RequestInit {
+  retryOnGateway?: boolean;
+}
+
+function isGatewayStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestOptions = {},
   retryOnCsrf = true
 ): Promise<T> {
-  const method = (options.method || 'GET').toUpperCase();
-  const headers = new Headers(options.headers || {});
+  const { retryOnGateway = false, ...fetchOptions } = options;
+  const method = (fetchOptions.method || 'GET').toUpperCase();
+  const headers = new Headers(fetchOptions.headers || {});
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
   }
-  if (!headers.has('Content-Type') && options.body) {
+  if (!headers.has('Content-Type') && fetchOptions.body) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -69,34 +78,39 @@ export async function apiRequest<T>(
     headers.set('X-CSRF-Token', token);
   }
 
-  const res = await fetch(path, {
-    ...options,
-    method,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...fetchOptions,
+      method,
+      headers,
+      credentials: 'include',
+    });
+  } catch (networkErr) {
+    if (retryOnGateway) {
+      await new Promise((r) => setTimeout(r, 600));
+      return apiRequest<T>(path, { ...fetchOptions, retryOnGateway: false }, retryOnCsrf);
+    }
+    throw networkErr;
+  }
 
   const contentType = res.headers.get('content-type') || '';
   const rawText = await res.text();
 
   if (isHtmlPayload(contentType, rawText)) {
+    if (retryOnGateway && isGatewayStatus(res.status)) {
+      await new Promise((r) => setTimeout(r, 600));
+      return apiRequest<T>(path, { ...fetchOptions, retryOnGateway: false }, retryOnCsrf);
+    }
     throw new Error(formatProxyError(res.status, rawText));
   }
 
   let payload: Record<string, unknown> = {};
   if (rawText) {
-    if (contentType.includes('application/json')) {
-      try {
-        payload = JSON.parse(rawText) as Record<string, unknown>;
-      } catch {
-        payload = { error: rawText };
-      }
-    } else {
-      try {
-        payload = JSON.parse(rawText) as Record<string, unknown>;
-      } catch {
-        payload = { error: rawText };
-      }
+    try {
+      payload = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      payload = { error: rawText };
     }
   }
 
@@ -106,6 +120,10 @@ export async function apiRequest<T>(
       cachedCsrfToken = null;
       await getCsrfToken(true);
       return apiRequest<T>(path, options, false);
+    }
+    if (retryOnGateway && isGatewayStatus(res.status)) {
+      await new Promise((r) => setTimeout(r, 600));
+      return apiRequest<T>(path, { ...fetchOptions, retryOnGateway: false }, retryOnCsrf);
     }
     if (res.status === 401 && payload?.sessionExpired === true && typeof window !== 'undefined') {
       const scope = path.startsWith('/api/admin') ? 'admin' : 'user';

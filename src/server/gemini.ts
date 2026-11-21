@@ -1,17 +1,28 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { AiLanguage, AiStyleTone, AiTaskType, BiodataContent } from '../types/biodata';
 
+export class AiServiceError extends Error {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 503) {
+    super(message);
+    this.name = 'AiServiceError';
+    this.statusCode = statusCode;
+  }
+}
+
 let cachedClient: GoogleGenAI | null = null;
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error('GEMINI_API_KEY is not configured in server secrets.');
+    throw new AiServiceError('GEMINI_API_KEY is not configured in server secrets.', 503);
   }
   if (!cachedClient) {
     cachedClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
+        timeout: 12000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -55,42 +66,76 @@ function sleep(ms: number): Promise<void> {
 }
 
 function isTransientCapacityError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = (err instanceof Error ? `${err.name} ${err.message}` : String(err)).toLowerCase();
   return (
     raw.includes('503') ||
-    raw.includes('UNAVAILABLE') ||
+    raw.includes('unavailable') ||
     raw.includes('high demand') ||
     raw.includes('429') ||
-    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.includes('resource_exhausted') ||
     raw.includes('500') ||
-    raw.includes('INTERNAL')
+    raw.includes('502') ||
+    raw.includes('504') ||
+    raw.includes('internal') ||
+    raw.includes('deadline_exceeded') ||
+    raw.includes('abort') ||
+    raw.includes('timeout') ||
+    raw.includes('timed out') ||
+    raw.includes('etimedout') ||
+    raw.includes('econnreset') ||
+    raw.includes('fetch failed')
   );
 }
 
-function formatFriendlyAiError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
+function formatFriendlyAiError(err: unknown): AiServiceError {
+  if (err instanceof AiServiceError) {
+    return err;
+  }
+  const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  const lower = raw.toLowerCase();
 
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
-    return 'The server Gemini API key is missing or invalid. Please check Settings > Secrets.';
-  }
-  if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
-    return 'The AI writing service is temporarily experiencing high traffic. Please wait a few seconds and click Generate Draft again.';
+    return new AiServiceError(
+      'The server Gemini API key is missing or invalid. Please check Settings > Secrets.',
+      503
+    );
   }
   if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
-    return 'AI rate limit temporarily reached. Please wait a moment before trying again.';
+    return new AiServiceError(
+      'AI rate limit temporarily reached. Please wait a moment before trying again.',
+      429
+    );
+  }
+  if (
+    lower.includes('abort') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('deadline_exceeded')
+  ) {
+    return new AiServiceError(
+      'The AI writing service took too long to respond. Please click Generate Draft again.',
+      503
+    );
+  }
+  if (raw.includes('503') || raw.includes('UNAVAILABLE') || lower.includes('high demand')) {
+    return new AiServiceError(
+      'The AI writing service is temporarily experiencing high traffic. Please wait a few seconds and click Generate Draft again.',
+      503
+    );
   }
 
   // Try extracting clean message if upstream returned JSON
+  const rawMsg = err instanceof Error ? err.message : String(err);
   try {
-    const parsed = JSON.parse(raw) as { error?: { message?: string } };
+    const parsed = JSON.parse(rawMsg) as { error?: { message?: string } };
     if (parsed?.error?.message) {
-      return parsed.error.message;
+      return new AiServiceError(parsed.error.message, 503);
     }
   } catch {
     // not JSON
   }
 
-  return raw || 'Unable to generate biodata copy right now.';
+  return new AiServiceError(rawMsg || 'Unable to generate biodata copy right now.', 503);
 }
 
 function hasAnyContextValues(ctx: Partial<BiodataContent>): boolean {
@@ -125,8 +170,9 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
     : {};
 
   if (!req.sourceText?.trim() && !hasAnyContextValues(cleanContext)) {
-    throw new Error(
-      'Please enter some draft notes or fill in profile details in the builder before generating.'
+    throw new AiServiceError(
+      'Please enter some draft notes or fill in profile details in the builder before generating.',
+      400
     );
   }
 
@@ -149,10 +195,10 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
     .filter(Boolean)
     .join('\n\n');
 
-  const attempts: Array<{ model: string; useLowThinking: boolean; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', useLowThinking: true, delayMs: 0 },
-    { model: 'gemini-3.1-flash-lite', useLowThinking: false, delayMs: 500 },
-    { model: 'gemini-3.1-flash-lite', useLowThinking: false, delayMs: 1000 },
+  const attempts: Array<{ model: string; useLowThinking: boolean; timeoutMs: number; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 11000, delayMs: 0 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 9000, delayMs: 250 },
+    { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 9000, delayMs: 400 },
   ];
 
   let lastError: unknown;
@@ -161,12 +207,18 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
     if (attempt.delayMs > 0) {
       await sleep(attempt.delayMs);
     }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attempt.timeoutMs);
     try {
       const response = await ai.models.generateContent({
         model: attempt.model,
         contents: prompt,
         config: {
           systemInstruction,
+          abortSignal: controller.signal,
+          httpOptions: {
+            timeout: attempt.timeoutMs,
+          },
           ...(attempt.useLowThinking
             ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
             : {}),
@@ -180,10 +232,12 @@ export async function generateBiodataCopy(req: AiGenerateRequest): Promise<strin
     } catch (err) {
       lastError = err;
       if (!isTransientCapacityError(err)) {
-        throw new Error(formatFriendlyAiError(err));
+        throw formatFriendlyAiError(err);
       }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  throw new Error(formatFriendlyAiError(lastError));
+  throw formatFriendlyAiError(lastError);
 }
