@@ -4,6 +4,7 @@ import path from 'path';
 import zlib from 'zlib';
 import {
   ALL_DATA_TABLES,
+  type DeploymentLogRow,
   dbAll,
   dbGet,
   dbRun,
@@ -13,7 +14,9 @@ import {
   getSqliteInstance,
   isMysqlEngine,
   logUserActivity,
+  runDataIntegrityCheck,
 } from './db';
+import { getPersistentStorageRoot, isPathOutsideGitRepo } from './env';
 import { getUploadsBaseDir, getUploadsDiskStats } from './storage';
 
 const MAGIC_HEADER = Buffer.from('CBENC1\0\0', 'ascii'); // 8 bytes
@@ -41,15 +44,13 @@ export function getBackupsBaseDir(): string {
   const configured = (process.env.BACKUP_DIR || '').trim();
   const baseDir = configured
     ? path.resolve(configured)
-    : path.resolve(process.cwd(), '..', 'createbio-storage', 'backups');
+    : path.join(getPersistentStorageRoot(), 'backups');
   fs.mkdirSync(baseDir, { recursive: true });
   return baseDir;
 }
 
 export function isBackupsOutsideGitRepo(): boolean {
-  const baseDir = getBackupsBaseDir();
-  const repoRoot = path.resolve(process.cwd());
-  return !baseDir.startsWith(repoRoot + path.sep) && baseDir !== repoRoot;
+  return isPathOutsideGitRepo(getBackupsBaseDir());
 }
 
 export function getBackupRetentionDays(): number {
@@ -579,11 +580,15 @@ export function getNextScheduledBackupIso(): string {
 }
 
 export async function getAdminBackupOverview() {
-  const logs = await dbAll<BackupLogRow>('SELECT * FROM backup_logs ORDER BY id DESC LIMIT 60');
+  const [logs, deploymentLogs, integrity, runtimeInfo] = await Promise.all([
+    dbAll<BackupLogRow>('SELECT * FROM backup_logs ORDER BY id DESC LIMIT 60'),
+    dbAll<DeploymentLogRow>('SELECT * FROM deployment_logs ORDER BY id DESC LIMIT 15'),
+    runDataIntegrityCheck(),
+    getDatabaseRuntimeInfo(),
+  ]);
   const lastSuccess = logs.find((l) => l.status === 'success') || null;
   const activeFailureAlert =
     logs.find((l) => l.status === 'failed' && !l.alert_acknowledged) || null;
-  const runtimeInfo = await getDatabaseRuntimeInfo();
   const uploadsStats = getUploadsDiskStats();
   const backupDir = getBackupsBaseDir();
 
@@ -601,11 +606,21 @@ export async function getAdminBackupOverview() {
       nextScheduledAt: getNextScheduledBackupIso(),
       cronScheduleLabel: `Daily at ${String(getBackupCronHourUtc()).padStart(2, '0')}:00 UTC`,
       retentionDays: getBackupRetentionDays(),
+      dbConnected: integrity.dbConnected,
       dbEngine: runtimeInfo.engine,
+      dbPersistent: integrity.dbPersistent,
+      dbOutsideGit: integrity.dbOutsideGit,
       dbLocation: isMysqlEngine() ? getDbLocation().replace(/:[^@]*@/, ':***@') : runtimeInfo.location,
       dbSizeBytes: runtimeInfo.dbSizeBytes,
       dbTables: runtimeInfo.tables,
       dbBackupStatus: lastSuccess ? 'verified' : 'pending_first_backup',
+      totalUsers: integrity.counts.users,
+      totalAdmins: integrity.counts.admins,
+      totalBiodatas: integrity.counts.biodatas,
+      totalFiles: integrity.counts.files,
+      integrityStatus: integrity.status,
+      integrityChecks: integrity.checks,
+      integrityCheckedAt: integrity.checkedAt,
       uploadsDir: uploadsStats.uploadsDir,
       uploadsOutsideGit: uploadsStats.outsideGitRepo,
       uploadsFileCount: uploadsStats.fileCount,
@@ -618,6 +633,7 @@ export async function getAdminBackupOverview() {
       activeFailureAlert,
     },
     logs,
+    deployments: deploymentLogs,
   };
 }
 

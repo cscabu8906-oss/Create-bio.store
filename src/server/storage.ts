@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { dbAll, dbGet, dbRun } from './db';
+import { getPersistentStorageRoot, isPathOutsideGitRepo } from './env';
 
 export type UploadCategory = 'portrait' | 'document';
 
@@ -26,15 +27,13 @@ export function getUploadsBaseDir(): string {
   const configured = (process.env.UPLOADS_DIR || '').trim();
   const baseDir = configured
     ? path.resolve(configured)
-    : path.resolve(process.cwd(), '..', 'createbio-storage', 'uploads');
+    : path.join(getPersistentStorageRoot(), 'uploads');
   fs.mkdirSync(baseDir, { recursive: true });
   return baseDir;
 }
 
 export function isUploadsOutsideGitRepo(): boolean {
-  const baseDir = getUploadsBaseDir();
-  const repoRoot = path.resolve(process.cwd());
-  return !baseDir.startsWith(repoRoot + path.sep) && baseDir !== repoRoot;
+  return isPathOutsideGitRepo(getUploadsBaseDir());
 }
 
 function sanitizeOriginalFilename(name: string): string {

@@ -1,0 +1,453 @@
+#!/usr/bin/env node
+/**
+ * CreateBio (createbio.store) — Phase 9 Isolated Data Protection & Redeploy Survival Test
+ *
+ * Completely isolated from workspace/production databases & storage:
+ * - Creates a dedicated sandbox under os.tmpdir()
+ * - Configures external persistent storage + external .env OUTSIDE both simulated Git checkouts
+ * - Spawns production server.js from deploy-v1, writes user + admin + upload + biodata + encrypted backup
+ * - Stops deploy-v1, destroys deploy-v1 checkout, and boots a brand-new clean checkout (deploy-v2)
+ * - Verifies all users, admins, biodata, uploaded file bytes (SHA-256), and deployment_logs survived!
+ * - Tests backup decryption + non-destructive SQLite restoration into a separate test DB and verifies all records.
+ */
+
+import assert from 'assert/strict';
+import { execFileSync, spawn } from 'child_process';
+import crypto from 'crypto';
+import fs from 'fs';
+import net from 'net';
+import os from 'os';
+import path from 'path';
+import Database from 'better-sqlite3';
+
+const repoRoot = path.resolve(process.cwd());
+const serverBundle = path.join(repoRoot, 'server.js');
+const distDir = path.join(repoRoot, 'dist');
+const pkgJson = path.join(repoRoot, 'package.json');
+const nodeModulesDir = path.join(repoRoot, 'node_modules');
+
+if (!fs.existsSync(serverBundle) || !fs.existsSync(distDir)) {
+  console.error('Missing dist/ or server.js. Run `npm run build` before `node scripts/test-data-protection.mjs`.');
+  process.exit(1);
+}
+
+// 1x1 valid PNG binary (passes strict magic-byte validator)
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+);
+const EXPECTED_PNG_SHA256 = crypto.createHash('sha256').update(PNG_1X1).digest('hex');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      srv.close(() => resolve(addr.port));
+    });
+  });
+}
+
+class CookieClient {
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+    this.cookies = new Map();
+  }
+
+  _collectCookies(res) {
+    const rawList =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie()
+        : res.headers.get('set-cookie')
+        ? [res.headers.get('set-cookie')]
+        : [];
+    for (const raw of rawList) {
+      const pair = raw.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq === -1) continue;
+      const name = pair.slice(0, eq).trim();
+      const val = pair.slice(eq + 1).trim();
+      if (!val || raw.toLowerCase().includes('max-age=0')) {
+        this.cookies.delete(name);
+      } else {
+        this.cookies.set(name, val);
+      }
+    }
+  }
+
+  _cookieHeader() {
+    return Array.from(this.cookies.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
+  }
+
+  async ensureCsrf() {
+    const res = await this.request('GET', '/api/auth/csrf');
+    assert.equal(res.status, 200, 'CSRF endpoint should return 200');
+    return res.json.csrfToken;
+  }
+
+  async request(method, endpoint, body = undefined, extraHeaders = {}) {
+    const headers = { ...extraHeaders };
+    const cookieStr = this._cookieHeader();
+    if (cookieStr) headers.Cookie = cookieStr;
+    if (method !== 'GET' && method !== 'HEAD') {
+      const csrf = this.cookies.get('cb_csrf');
+      if (csrf && !headers['X-CSRF-Token']) {
+        headers['X-CSRF-Token'] = csrf;
+      }
+      if (body !== undefined && !headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+    }
+    const res = await fetch(`${this.baseUrl}${endpoint}`, {
+      method,
+      headers,
+      body: body !== undefined ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
+    });
+    this._collectCookies(res);
+    const buf = Buffer.from(await res.arrayBuffer());
+    let json = null;
+    try {
+      json = JSON.parse(buf.toString('utf8'));
+    } catch {
+      json = null;
+    }
+    return { status: res.status, ok: res.ok, json, buffer: buf };
+  }
+}
+
+function prepareIsolatedDeploymentDir(deployDir) {
+  fs.mkdirSync(deployDir, { recursive: true });
+  fs.copyFileSync(serverBundle, path.join(deployDir, 'server.js'));
+  fs.copyFileSync(pkgJson, path.join(deployDir, 'package.json'));
+  fs.cpSync(distDir, path.join(deployDir, 'dist'), { recursive: true });
+  if (fs.existsSync(nodeModulesDir)) {
+    fs.symlinkSync(nodeModulesDir, path.join(deployDir, 'node_modules'), 'dir');
+  }
+}
+
+async function waitForServerReady(baseUrl, childProc) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (childProc.exitCode !== null) {
+      throw new Error(`Test server exited prematurely with code ${childProc.exitCode}`);
+    }
+    try {
+      const r = await fetch(`${baseUrl}/api/health`);
+      if (r.ok) return await r.json();
+    } catch {
+      // retry until bound
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`Timed out waiting for server at ${baseUrl}`);
+}
+
+async function stopServer(childProc) {
+  if (!childProc || childProc.exitCode !== null) return;
+  childProc.kill('SIGTERM');
+  await new Promise((resolve) => {
+    const t = setTimeout(() => {
+      if (childProc.exitCode === null) childProc.kill('SIGKILL');
+      resolve();
+    }, 3000);
+    childProc.once('exit', () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+}
+
+async function main() {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'createbio-protect-test-'));
+  const storageRoot = path.join(sandbox, 'persistent-storage');
+  const deployV1 = path.join(sandbox, 'deploy-v1');
+  const deployV2 = path.join(sandbox, 'deploy-v2');
+  const restoreExtractDir = path.join(sandbox, 'restore-extract');
+  const restoreDbPath = path.join(sandbox, 'restore-db-verify', 'restored.db');
+
+  let procV1 = null;
+  let procV2 = null;
+
+  try {
+    fs.mkdirSync(storageRoot, { recursive: true });
+    const port = await getFreePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const testSecret = crypto.randomBytes(32).toString('hex');
+    const testBackupKey = crypto.randomBytes(32).toString('hex');
+
+    // Write external .env OUTSIDE both deployV1 and deployV2
+    fs.writeFileSync(
+      path.join(storageRoot, '.env'),
+      [
+        `PORT=${port}`,
+        `NODE_ENV=production`,
+        `APP_URL=${baseUrl}`,
+        `SESSION_SECRET=${testSecret}`,
+        `BACKUP_ENCRYPTION_KEY=${testBackupKey}`,
+        `CREATEBIO_STORAGE_ROOT=${storageRoot}`,
+        `UPLOADS_DIR=${path.join(storageRoot, 'uploads')}`,
+        `BACKUP_DIR=${path.join(storageRoot, 'backups')}`,
+      ].join('\n'),
+      { mode: 0o600 }
+    );
+
+    const isolatedEnv = {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: 'production',
+      APP_URL: baseUrl,
+      CREATEBIO_STORAGE_ROOT: storageRoot,
+      UPLOADS_DIR: path.join(storageRoot, 'uploads'),
+      BACKUP_DIR: path.join(storageRoot, 'backups'),
+      BACKUP_ENCRYPTION_KEY: testBackupKey,
+      SESSION_SECRET: testSecret,
+      // Explicitly clear any MYSQL_* or SQLITE_DB_PATH inherited from host to force clean sandbox isolation
+      MYSQL_HOST: '',
+      MYSQL_DATABASE: '',
+      MYSQL_USER: '',
+      MYSQL_PASSWORD: '',
+      SQLITE_DB_PATH: '',
+      GITHUB_SHA: 'commit-v1-test',
+    };
+
+    // Step 1: Boot Release V1
+    prepareIsolatedDeploymentDir(deployV1);
+    procV1 = spawn(process.execPath, ['server.js'], {
+      cwd: deployV1,
+      env: isolatedEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const healthV1 = await waitForServerReady(baseUrl, procV1);
+    assert.equal(healthV1.dbConnected, true, 'V1 health dbConnected must be true');
+    assert.equal(healthV1.dbPersistent, true, 'V1 DB must be isolated outside deployV1 Git folder');
+    console.log('[1/8] V1 server booted with isolated storage outside Git directory.');
+
+    // Step 2: Register User + Upload Portrait + Create Biodata
+    const userClient = new CookieClient(baseUrl);
+    await userClient.ensureCsrf();
+    const userEmail = 'protect-user@createbio.test';
+    const userPass = 'StrongUserPass123!';
+    const reg = await userClient.request('POST', '/api/auth/register', {
+      name: 'Aarav Sen',
+      email: userEmail,
+      password: userPass,
+      consentGiven: true,
+    });
+    assert.equal(reg.status, 201, `User registration failed: ${JSON.stringify(reg.json)}`);
+
+    const uploadRes = await userClient.request('POST', '/api/files/upload', {
+      originalName: 'portrait-test.png',
+      mimeType: 'image/png',
+      base64Data: `data:image/png;base64,${PNG_1X1.toString('base64')}`,
+      category: 'portrait',
+    });
+    assert.equal(uploadRes.status, 201, `Portrait upload failed: ${JSON.stringify(uploadRes.json)}`);
+    const uploadedFileId = uploadRes.json.file.id;
+    const uploadedFileUrl = uploadRes.json.file.url;
+
+    const bioRes = await userClient.request('POST', '/api/biodatas', {
+      title: 'Aarav Sen — Permanent Test Biodata',
+      templateSlug: 'classic-gold',
+      language: 'English',
+      data: {
+        personal: {
+          fullName: 'Aarav Sen',
+          dob: '1997-04-12',
+          photoUrl: uploadedFileUrl,
+        },
+        education: { highestQualification: 'B.Tech Computer Science' },
+        family: { fatherName: 'Subrata Sen' },
+        contact: { email: userEmail, phone: '+91 9876543210' },
+      },
+    });
+    assert.equal(bioRes.status, 201, `Biodata save failed: ${JSON.stringify(bioRes.json)}`);
+    const biodataId = bioRes.json.biodata.id;
+    console.log('[2/8] Registered user, uploaded portrait, and saved biodata permanently.');
+
+    // Step 3: Bootstrap Admin + Verify Overview + Create & Verify Encrypted Full Backup
+    const adminClient = new CookieClient(baseUrl);
+    await adminClient.ensureCsrf();
+    const adminEmail = 'protect-admin@createbio.test';
+    const adminPass = 'SuperSecureAdminPass123!';
+    const bootRes = await adminClient.request('POST', '/api/admin/bootstrap', {
+      name: 'CreateBio SuperAdmin',
+      email: adminEmail,
+      password: adminPass,
+    });
+    assert.equal(bootRes.status, 201, `Admin bootstrap failed: ${JSON.stringify(bootRes.json)}`);
+
+    const runBkpRes = await adminClient.request('POST', '/api/admin/backups/run', {
+      backupType: 'full',
+    });
+    assert.equal(runBkpRes.status, 201, `Backup run failed: ${JSON.stringify(runBkpRes.json)}`);
+    const backupLog = runBkpRes.json.log;
+    assert.equal(backupLog.status, 'success');
+    assert.equal(backupLog.encrypted, 1);
+    assert.equal(backupLog.verified, 1);
+
+    const verifyBkpRes = await adminClient.request(
+      'POST',
+      `/api/admin/backups/${backupLog.id}/verify`
+    );
+    assert.equal(verifyBkpRes.status, 200);
+    assert.equal(verifyBkpRes.json.valid, true, 'Backup verification endpoint must confirm valid archive');
+
+    const integrityV1 = await adminClient.request('POST', '/api/admin/integrity-check');
+    assert.equal(integrityV1.status, 200);
+    assert.equal(integrityV1.json.status, 'ok');
+    assert.deepEqual(integrityV1.json.counts, { users: 1, admins: 1, biodatas: 1, files: 1 });
+    console.log('[3/8] Admin bootstrapped, full encrypted backup created & verified.');
+
+    // Step 4: Simulate Hostinger GitHub Deployment Replacement (Destroy V1, Boot Brand-New Clean V2 Checkout)
+    await stopServer(procV1);
+    procV1 = null;
+    fs.rmSync(deployV1, { recursive: true, force: true });
+    assert.equal(fs.existsSync(deployV1), false, 'Old deployment folder deploy-v1 must be completely removed');
+
+    prepareIsolatedDeploymentDir(deployV2);
+    const v2Port = await getFreePort();
+    const v2BaseUrl = `http://127.0.0.1:${v2Port}`;
+    const v2Env = {
+      ...isolatedEnv,
+      PORT: String(v2Port),
+      APP_URL: v2BaseUrl,
+      GITHUB_SHA: 'commit-v2-redeployed',
+    };
+    // Remove UPLOADS_DIR & BACKUP_DIR from v2Env so we ALSO prove external storage/.env auto-loading works!
+    delete v2Env.UPLOADS_DIR;
+    delete v2Env.BACKUP_DIR;
+    delete v2Env.BACKUP_ENCRYPTION_KEY;
+    // Update external .env APP_URL to match v2BaseUrl
+    fs.writeFileSync(
+      path.join(storageRoot, '.env'),
+      [
+        `PORT=${v2Port}`,
+        `NODE_ENV=production`,
+        `APP_URL=${v2BaseUrl}`,
+        `SESSION_SECRET=${testSecret}`,
+        `BACKUP_ENCRYPTION_KEY=${testBackupKey}`,
+        `CREATEBIO_STORAGE_ROOT=${storageRoot}`,
+      ].join('\n'),
+      { mode: 0o600 }
+    );
+
+    procV2 = spawn(process.execPath, ['server.js'], {
+      cwd: deployV2,
+      env: v2Env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const healthV2 = await waitForServerReady(v2BaseUrl, procV2);
+    assert.equal(healthV2.dbConnected, true);
+    assert.equal(healthV2.dbPersistent, true);
+    console.log('[4/8] Simulated full GitHub code replacement into brand-new clean deploy-v2 directory.');
+
+    // Step 5: Verify Post-Deploy Survival (User Login, Biodata Fetch, Portrait Bytes, Admin Login, Deployment Logs)
+    const postUser = new CookieClient(v2BaseUrl);
+    await postUser.ensureCsrf();
+    const loginRes = await postUser.request('POST', '/api/auth/login', {
+      email: userEmail,
+      password: userPass,
+    });
+    assert.equal(loginRes.status, 200, `User login failed after deploy: ${JSON.stringify(loginRes.json)}`);
+
+    const listBioRes = await postUser.request('GET', '/api/biodatas');
+    assert.equal(listBioRes.status, 200);
+    assert.equal(listBioRes.json.biodatas.length, 1);
+    assert.equal(listBioRes.json.biodatas[0].id, biodataId);
+    assert.equal(listBioRes.json.biodatas[0].title, 'Aarav Sen — Permanent Test Biodata');
+
+    const fileFetch = await postUser.request('GET', `/api/files/${uploadedFileId}`);
+    assert.equal(fileFetch.status, 200, 'Uploaded portrait must still be served after deploy');
+    const fetchedSha = crypto.createHash('sha256').update(fileFetch.buffer).digest('hex');
+    assert.equal(fetchedSha, EXPECTED_PNG_SHA256, 'Uploaded portrait SHA-256 bytes must match exactly');
+    console.log('[5/8] Verified user login, biodata persistence, and exact portrait bytes survived deployment.');
+
+    // Step 6: Verify Admin Login, Admin Status (needsSetup: false), Counts & Deployment History
+    const statusV2 = await postUser.request('GET', '/api/admin/status');
+    assert.equal(statusV2.json.needsSetup, false, 'Admin setup flag MUST remain false after redeploy');
+
+    const postAdmin = new CookieClient(v2BaseUrl);
+    await postAdmin.ensureCsrf();
+    const adminLoginRes = await postAdmin.request('POST', '/api/admin/login', {
+      email: adminEmail,
+      password: adminPass,
+    });
+    assert.equal(adminLoginRes.status, 200, `Admin login failed after deploy: ${JSON.stringify(adminLoginRes.json)}`);
+
+    const overviewRes = await postAdmin.request('GET', '/api/admin/backups');
+    assert.equal(overviewRes.status, 200);
+    assert.equal(overviewRes.json.summary.totalUsers, 1);
+    assert.equal(overviewRes.json.summary.totalAdmins, 1);
+    assert.equal(overviewRes.json.summary.totalBiodatas, 1);
+    assert.equal(overviewRes.json.summary.totalFiles, 1);
+    assert.equal(overviewRes.json.deployments.length >= 2, true, 'Both v1 and v2 boots logged in deployment_logs');
+    console.log('[6/8] Verified admin credentials, dashboard telemetry, and deployment_logs history.');
+
+    // Step 7: Run Post-Deploy Verification Script against V2
+    execFileSync(process.execPath, [path.join(repoRoot, 'scripts/post-deploy-verify.mjs'), '--url', v2BaseUrl], {
+      stdio: 'inherit',
+    });
+    console.log('[7/8] Post-deploy HTTP verification script passed against clean deployment V2.');
+
+    // Step 8: Test Encrypted Backup Decryption & Restoration into a SEPARATE Blank Database
+    await stopServer(procV2);
+    procV2 = null;
+
+    const archivePath = path.join(storageRoot, 'backups', backupLog.archive_name);
+    execFileSync(
+      process.execPath,
+      [
+        path.join(repoRoot, 'scripts/restore-backup.mjs'),
+        archivePath,
+        '--extract-dir',
+        restoreExtractDir,
+        '--restore-sqlite-target',
+        restoreDbPath,
+      ],
+      {
+        env: { ...process.env, BACKUP_ENCRYPTION_KEY: testBackupKey },
+        stdio: 'inherit',
+      }
+    );
+
+    const restoredDb = new Database(restoreDbPath, { readonly: true });
+    try {
+      const rUsers = restoredDb.prepare('SELECT email FROM users').all();
+      const rAdmins = restoredDb.prepare('SELECT email FROM admin_users').all();
+      const rBios = restoredDb.prepare('SELECT title FROM biodata_profiles').all();
+      const rFiles = restoredDb.prepare('SELECT storage_rel_path, sha256 FROM user_files').all();
+      assert.equal(rUsers.length, 1);
+      assert.equal(rUsers[0].email, userEmail);
+      assert.equal(rAdmins.length, 1);
+      assert.equal(rAdmins[0].email, adminEmail);
+      assert.equal(rBios.length, 1);
+      assert.equal(rBios[0].title, 'Aarav Sen — Permanent Test Biodata');
+      assert.equal(rFiles.length, 1);
+      const extractedUpload = path.join(restoreExtractDir, 'uploads', rFiles[0].storage_rel_path);
+      assert.equal(fs.existsSync(extractedUpload), true, 'Uploaded photo must exist inside restored backup');
+      const extractedSha = crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(extractedUpload))
+        .digest('hex');
+      assert.equal(extractedSha, EXPECTED_PNG_SHA256, 'Restored portrait bytes must match original SHA-256');
+    } finally {
+      restoredDb.close();
+    }
+    console.log('[8/8] Encrypted backup decrypted and restored to separate verification DB cleanly.');
+
+    console.log('\nALL 8 DATA PROTECTION, DEPLOYMENT SURVIVAL & RESTORE TESTS PASSED!\n');
+  } finally {
+    await stopServer(procV1);
+    await stopServer(procV2);
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error('\n[TEST FAILED]', err);
+  process.exit(1);
+});

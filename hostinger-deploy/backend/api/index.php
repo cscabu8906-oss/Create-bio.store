@@ -257,7 +257,21 @@ if ($route === 'auth/csrf' && $method === 'GET') {
 
 // 2. Health & Config
 if ($route === 'health' && $method === 'GET') {
-    jsonOut(200, ['status' => 'ok', 'runtime' => 'php-' . PHP_VERSION, 'db' => 'mysql']);
+    $dbOk = false;
+    try {
+        $pdo->query('SELECT 1');
+        $dbOk = true;
+    } catch (Throwable) {
+        $dbOk = false;
+    }
+    jsonOut($dbOk ? 200 : 503, [
+        'status' => $dbOk ? 'ok' : 'degraded',
+        'service' => 'createbio.store',
+        'runtime' => 'php-' . PHP_VERSION,
+        'dbConnected' => $dbOk,
+        'dbEngine' => 'mysql',
+        'dbPersistent' => true,
+    ]);
 }
 
 if ($route === 'config' && $method === 'GET') {
@@ -927,9 +941,74 @@ if (preg_match('#^admin/users/(\d+)$#', $route, $m)) {
 }
 
 // 10. Admin Backup & Storage Management
+function runPhpIntegrityReport(PDO $pdo, array $config): array
+{
+    $dbConnected = false;
+    $counts = ['users' => 0, 'admins' => 0, 'biodatas' => 0, 'files' => 0];
+    $checks = [];
+    try {
+        $pdo->query('SELECT 1');
+        $dbConnected = true;
+        $checks[] = ['name' => 'Database Connectivity', 'ok' => true, 'detail' => 'Connected to Hostinger MySQL/MariaDB'];
+    } catch (Throwable $e) {
+        $checks[] = ['name' => 'Database Connectivity', 'ok' => false, 'detail' => $e->getMessage()];
+    }
+
+    $uploadsDir = getUploadsBaseDir($config);
+    $outsideGit = !str_contains($uploadsDir, 'public_html');
+    $checks[] = [
+        'name' => 'Deployment Isolation (Outside Git Repo)',
+        'ok' => $dbConnected && $outsideGit,
+        'detail' => 'Hostinger MySQL & external storage are independent of GitHub deployments',
+    ];
+
+    if ($dbConnected) {
+        $counts['users'] = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+        $counts['admins'] = (int)$pdo->query('SELECT COUNT(*) FROM admin_users')->fetchColumn();
+        $counts['biodatas'] = (int)$pdo->query('SELECT COUNT(*) FROM biodata_profiles')->fetchColumn();
+        $counts['files'] = (int)$pdo->query('SELECT COUNT(*) FROM user_files')->fetchColumn();
+        $checks[] = [
+            'name' => 'Core Tables & Row Counts',
+            'ok' => true,
+            'detail' => "{$counts['users']} users, {$counts['admins']} admins, {$counts['biodatas']} biodatas, {$counts['files']} uploaded files",
+        ];
+        $orphanBio = (int)$pdo->query('SELECT COUNT(*) FROM biodata_profiles bp LEFT JOIN users u ON u.id = bp.user_id WHERE u.id IS NULL')->fetchColumn();
+        $orphanFiles = (int)$pdo->query('SELECT COUNT(*) FROM user_files uf LEFT JOIN users u ON u.id = uf.user_id WHERE u.id IS NULL')->fetchColumn();
+        $orphanTotal = $orphanBio + $orphanFiles;
+        $checks[] = [
+            'name' => 'Relational Referential Integrity',
+            'ok' => $orphanTotal === 0,
+            'detail' => $orphanTotal === 0 ? 'Zero orphaned biodata or file records detected' : "Detected {$orphanTotal} orphaned child record(s)",
+        ];
+    }
+
+    $hasFail = !$dbConnected;
+    foreach ($checks as $c) {
+        if (!$c['ok']) $hasFail = true;
+    }
+
+    return [
+        'status' => $hasFail ? 'warning' : 'ok',
+        'dbConnected' => $dbConnected,
+        'dbEngine' => 'mysql',
+        'dbPersistent' => true,
+        'dbOutsideGit' => true,
+        'counts' => $counts,
+        'checks' => $checks,
+        'checkedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+    ];
+}
+
 if ($route === 'admin/backups' && $method === 'GET') {
     requireAdmin($pdo, $config);
     $logs = $pdo->query('SELECT * FROM backup_logs ORDER BY id DESC LIMIT 60')->fetchAll();
+    $deployments = [];
+    try {
+        $deployments = $pdo->query('SELECT * FROM deployment_logs ORDER BY id DESC LIMIT 15')->fetchAll();
+    } catch (Throwable) {
+        $deployments = [];
+    }
+    $integrity = runPhpIntegrityReport($pdo, $config);
     $lastSuccess = null;
     $activeAlert = null;
     foreach ($logs as $l) {
@@ -960,10 +1039,20 @@ if ($route === 'admin/backups' && $method === 'GET') {
             'nextScheduledAt' => gmdate('Y-m-d\TH:i:s\Z', $nextCronTs),
             'cronScheduleLabel' => 'Daily at 02:00 UTC',
             'retentionDays' => (int)($config['backup_retention_days'] ?? 30),
+            'dbConnected' => $integrity['dbConnected'],
             'dbEngine' => 'mysql',
+            'dbPersistent' => true,
+            'dbOutsideGit' => true,
             'dbLocation' => "Hostinger MySQL ({$config['db_name']})",
             'dbSizeBytes' => $dbBytes,
             'dbBackupStatus' => $lastSuccess ? 'verified' : 'pending_first_backup',
+            'totalUsers' => $integrity['counts']['users'],
+            'totalAdmins' => $integrity['counts']['admins'],
+            'totalBiodatas' => $integrity['counts']['biodatas'],
+            'totalFiles' => $integrity['counts']['files'],
+            'integrityStatus' => $integrity['status'],
+            'integrityChecks' => $integrity['checks'],
+            'integrityCheckedAt' => $integrity['checkedAt'],
             'uploadsDir' => $uploadsDir,
             'uploadsOutsideGit' => !str_contains($uploadsDir, 'public_html'),
             'uploadsFileCount' => $fileCount,
@@ -976,7 +1065,14 @@ if ($route === 'admin/backups' && $method === 'GET') {
             'activeFailureAlert' => $activeAlert,
         ],
         'logs' => $logs,
+        'deployments' => $deployments,
     ]);
+}
+
+if ($route === 'admin/integrity-check' && $method === 'POST') {
+    verifyCsrf();
+    requireAdmin($pdo, $config);
+    jsonOut(200, runPhpIntegrityReport($pdo, $config));
 }
 
 if ($route === 'admin/backups/run' && $method === 'POST') {

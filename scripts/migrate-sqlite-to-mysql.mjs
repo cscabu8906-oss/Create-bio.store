@@ -1,59 +1,33 @@
 #!/usr/bin/env node
-import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import mysql from 'mysql2/promise';
+import {
+  ALL_DATA_TABLES,
+  ensureCliEnvLoaded,
+  getBackupsDir,
+  resolveSqliteDbPath,
+} from './lib-env.mjs';
+
+ensureCliEnvLoaded();
 
 const args = new Set(process.argv.slice(2));
 const confirmMigrate = args.has('--confirm-migrate');
 
-const ORDERED_TABLES = [
-  'users',
-  'admin_users',
-  'sessions',
-  'password_resets',
-  'templates',
-  'biodata_profiles',
-  'user_files',
-  'user_activity_logs',
-  'subscriptions',
-  'payments',
-  'ai_usage',
-  'website_settings',
-  'contact_messages',
-  'faqs',
-  'ad_placements',
-  'backup_logs',
-];
-
-function resolveSqlitePath() {
-  const configured = (process.env.SQLITE_DB_PATH || '').trim();
-  return configured ? path.resolve(configured) : path.resolve(process.cwd(), 'createbio.db');
-}
-
-function getBackupDir() {
-  const configured = (process.env.BACKUP_DIR || '').trim();
-  const dir = configured
-    ? path.resolve(configured)
-    : path.resolve(process.cwd(), '..', 'createbio-storage', 'backups');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
 async function main() {
-  const sqlitePath = resolveSqlitePath();
+  const sqlitePath = resolveSqliteDbPath();
   if (!fs.existsSync(sqlitePath)) {
     console.error(`Source SQLite database not found at: ${sqlitePath}`);
     process.exit(1);
   }
 
-  const host = (process.env.MYSQL_HOST || '').trim();
-  const database = (process.env.MYSQL_DATABASE || '').trim();
-  const user = (process.env.MYSQL_USER || '').trim();
-  const password = process.env.MYSQL_PASSWORD || '';
-  const port = Number(process.env.MYSQL_PORT || 3306);
+  const host = (process.env.MYSQL_HOST || process.env.DB_HOST || '').trim();
+  const database = (process.env.MYSQL_DATABASE || process.env.DB_NAME || '').trim();
+  const user = (process.env.MYSQL_USER || process.env.DB_USER || '').trim();
+  const password = process.env.MYSQL_PASSWORD ?? process.env.DB_PASSWORD ?? '';
+  const port = Number(process.env.MYSQL_PORT || process.env.DB_PORT || 3306);
 
   if (!host || !database || !user) {
     console.error('Missing MYSQL_HOST, MYSQL_DATABASE, or MYSQL_USER environment variables.');
@@ -84,7 +58,7 @@ async function main() {
     console.log(`Target MySQL: ${user}@${host}:${port}/${database}\n`);
 
     const summary = [];
-    for (const table of ORDERED_TABLES) {
+    for (const table of ALL_DATA_TABLES) {
       let srcCount = 0;
       try {
         srcCount = sqlite.prepare(`SELECT COUNT(*) AS c FROM \`${table}\``).get().c || 0;
@@ -112,9 +86,8 @@ async function main() {
       return;
     }
 
-    // 1. Pre-migration verified safety backup outside workspace
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    const preDir = path.join(getBackupDir(), 'pre-mysql-migration');
+    const preDir = path.join(getBackupsDir(), 'pre-mysql-migration');
     fs.mkdirSync(preDir, { recursive: true });
     const copyPath = path.join(preDir, `createbio-pre-mysql-${ts}.db`);
     await sqlite.backup(copyPath);
@@ -122,11 +95,10 @@ async function main() {
     fs.writeFileSync(`${copyPath}.sha256`, `${sha256}  ${path.basename(copyPath)}\n`, { mode: 0o600 });
     console.log(`Pre-migration verified SQLite backup created: ${copyPath} (SHA-256: ${sha256})`);
 
-    // 2. Non-destructive copy into MySQL using INSERT IGNORE
     const conn = await pool.getConnection();
     try {
       await conn.query('SET FOREIGN_KEY_CHECKS = 0');
-      for (const table of ORDERED_TABLES) {
+      for (const table of ALL_DATA_TABLES) {
         let rows = [];
         try {
           rows = sqlite.prepare(`SELECT * FROM \`${table}\``).all();

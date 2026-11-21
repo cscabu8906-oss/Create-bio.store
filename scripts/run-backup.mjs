@@ -1,49 +1,21 @@
 #!/usr/bin/env node
-import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import Database from 'better-sqlite3';
 import mysql from 'mysql2/promise';
+import {
+  ALL_DATA_TABLES,
+  ensureCliEnvLoaded,
+  getBackupsDir,
+  getUploadsDir,
+  resolveSqliteDbPath,
+} from './lib-env.mjs';
+
+ensureCliEnvLoaded();
 
 const MAGIC_HEADER = Buffer.from('CBENC1\0\0', 'ascii');
-const TABLES = [
-  'users',
-  'admin_users',
-  'sessions',
-  'password_resets',
-  'templates',
-  'biodata_profiles',
-  'user_files',
-  'user_activity_logs',
-  'subscriptions',
-  'payments',
-  'ai_usage',
-  'website_settings',
-  'contact_messages',
-  'faqs',
-  'ad_placements',
-  'backup_logs',
-];
-
-function getUploadsDir() {
-  const configured = (process.env.UPLOADS_DIR || '').trim();
-  const dir = configured
-    ? path.resolve(configured)
-    : path.resolve(process.cwd(), '..', 'createbio-storage', 'uploads');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-function getBackupsDir() {
-  const configured = (process.env.BACKUP_DIR || '').trim();
-  const dir = configured
-    ? path.resolve(configured)
-    : path.resolve(process.cwd(), '..', 'createbio-storage', 'backups');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
 
 function getBackupSecret(backupDir) {
   const envKey = (process.env.BACKUP_ENCRYPTION_KEY || '').trim();
@@ -79,6 +51,43 @@ function decryptAes256Gcm(encBuffer, secret) {
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(authTag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function escapeSqlVal(val) {
+  if (val === null || val === undefined) return 'NULL';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'NULL';
+  if (typeof val === 'boolean') return val ? '1' : '0';
+  const str = String(val)
+    .replace(/\\/g, '\\\\')
+    .replace(/\0/g, '\\0')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/'/g, "''");
+  return `'${str}'`;
+}
+
+function buildSqlDumpFromSnapshot(snapshot, useMysql) {
+  const lines = [
+    '-- CreateBio (createbio.store) Non-Destructive SQL Backup',
+    `-- Generated At: ${new Date().toISOString()}`,
+    `-- Engine: ${useMysql ? 'MySQL/MariaDB' : 'SQLite'}`,
+    '',
+  ];
+
+  for (const table of ALL_DATA_TABLES) {
+    const rows = snapshot[table] || [];
+    lines.push(`-- Table: ${table} (${rows.length} rows)`);
+    for (const row of rows) {
+      const cols = Object.keys(row);
+      if (cols.length === 0) continue;
+      const colList = cols.map((c) => `\`${c}\``).join(', ');
+      const valList = cols.map((c) => escapeSqlVal(row[c])).join(', ');
+      const insertKw = useMysql ? 'INSERT IGNORE INTO' : 'INSERT OR IGNORE INTO';
+      lines.push(`${insertKw} \`${table}\` (${colList}) VALUES (${valList});`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
 }
 
 function createTarBuffer(entries) {
@@ -117,9 +126,9 @@ async function main() {
   const archivePath = path.join(backupDir, archiveName);
 
   const useMysql = Boolean(
-    (process.env.MYSQL_HOST || '').trim() &&
-      (process.env.MYSQL_DATABASE || '').trim() &&
-      (process.env.MYSQL_USER || '').trim()
+    (process.env.MYSQL_HOST || process.env.DB_HOST || '').trim() &&
+      (process.env.MYSQL_DATABASE || process.env.DB_NAME || '').trim() &&
+      (process.env.MYSQL_USER || process.env.DB_USER || '').trim()
   );
 
   let pool = null;
@@ -133,14 +142,14 @@ async function main() {
 
     if (useMysql) {
       pool = await mysql.createPool({
-        host: process.env.MYSQL_HOST,
-        port: Number(process.env.MYSQL_PORT || 3306),
-        user: process.env.MYSQL_USER,
-        password: process.env.MYSQL_PASSWORD || '',
-        database: process.env.MYSQL_DATABASE,
+        host: (process.env.MYSQL_HOST || process.env.DB_HOST || '').trim(),
+        port: Number(process.env.MYSQL_PORT || process.env.DB_PORT || 3306),
+        user: (process.env.MYSQL_USER || process.env.DB_USER || '').trim(),
+        password: process.env.MYSQL_PASSWORD ?? process.env.DB_PASSWORD ?? '',
+        database: (process.env.MYSQL_DATABASE || process.env.DB_NAME || '').trim(),
         charset: 'utf8mb4',
       });
-      for (const tbl of TABLES) {
+      for (const tbl of ALL_DATA_TABLES) {
         try {
           const [rows] = await pool.query(`SELECT * FROM \`${tbl}\``);
           snapshot[tbl] = rows;
@@ -149,11 +158,9 @@ async function main() {
         }
       }
     } else {
-      const dbPath = (process.env.SQLITE_DB_PATH || '').trim()
-        ? path.resolve(process.env.SQLITE_DB_PATH)
-        : path.resolve(process.cwd(), 'createbio.db');
+      const dbPath = resolveSqliteDbPath();
       sqlite = new Database(dbPath);
-      for (const tbl of TABLES) {
+      for (const tbl of ALL_DATA_TABLES) {
         try {
           snapshot[tbl] = sqlite.prepare(`SELECT * FROM \`${tbl}\``).all();
         } catch {
@@ -168,9 +175,14 @@ async function main() {
       dbSizeBytes += rawDb.length;
     }
 
-    const jsonBuf = Buffer.from(JSON.stringify({ exportedAt: new Date().toISOString(), tables: snapshot }, null, 2), 'utf8');
+    const jsonBuf = Buffer.from(
+      JSON.stringify({ exportedAt: new Date().toISOString(), engine: useMysql ? 'mysql' : 'sqlite', tables: snapshot }, null, 2),
+      'utf8'
+    );
+    const sqlBuf = Buffer.from(buildSqlDumpFromSnapshot(snapshot, useMysql), 'utf8');
     entries.push({ name: 'database/snapshot.json', content: jsonBuf });
-    dbSizeBytes += jsonBuf.length;
+    entries.push({ name: 'database/dump.sql', content: sqlBuf });
+    dbSizeBytes += jsonBuf.length + sqlBuf.length;
 
     const walk = (dir) => {
       if (!fs.existsSync(dir)) return;
@@ -217,8 +229,11 @@ async function main() {
     if (pool) await pool.execute(insertSql, params);
     else if (sqlite) sqlite.prepare(insertSql).run(...params);
 
-    fs.appendFileSync(path.join(backupDir, 'backup.log'), `[${new Date().toISOString()}] SUCCESS cli_cron file=${archiveName} size=${rawCheck.length} sha256=${sha256}\n`);
-    console.log(JSON.stringify({ ok: true, archiveName, sizeBytes: rawCheck.length, sha256 }, null, 2));
+    fs.appendFileSync(
+      path.join(backupDir, 'backup.log'),
+      `[${new Date().toISOString()}] SUCCESS cli_cron file=${archiveName} size=${rawCheck.length} sha256=${sha256}\n`
+    );
+    console.log(JSON.stringify({ ok: true, archiveName, archivePath, sizeBytes: rawCheck.length, sha256 }, null, 2));
   } finally {
     if (sqlite) sqlite.close();
     if (pool) await pool.end();

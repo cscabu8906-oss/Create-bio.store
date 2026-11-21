@@ -114,6 +114,28 @@ interface BackupLogRow {
   created_at: string;
 }
 
+interface IntegrityCheckItem {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+interface DeploymentLogRow {
+  id: number;
+  app_version: string;
+  git_commit: string;
+  node_env: string;
+  db_engine: string;
+  db_location: string;
+  users_count: number;
+  admins_count: number;
+  biodatas_count: number;
+  files_count: number;
+  integrity_status: string;
+  notes: string;
+  created_at: string;
+}
+
 interface AdminBackupOverview {
   summary: {
     lastSuccessfulAt: string | null;
@@ -122,10 +144,20 @@ interface AdminBackupOverview {
     nextScheduledAt: string;
     cronScheduleLabel: string;
     retentionDays: number;
+    dbConnected?: boolean;
     dbEngine: string;
+    dbPersistent?: boolean;
+    dbOutsideGit?: boolean;
     dbLocation: string;
     dbSizeBytes: number;
     dbBackupStatus: string;
+    totalUsers?: number;
+    totalAdmins?: number;
+    totalBiodatas?: number;
+    totalFiles?: number;
+    integrityStatus?: 'ok' | 'warning' | 'failed';
+    integrityChecks?: IntegrityCheckItem[];
+    integrityCheckedAt?: string;
     uploadsDir: string;
     uploadsOutsideGit: boolean;
     uploadsFileCount: number;
@@ -138,6 +170,7 @@ interface AdminBackupOverview {
     activeFailureAlert: BackupLogRow | null;
   };
   logs: BackupLogRow[];
+  deployments?: DeploymentLogRow[];
 }
 
 type AdminTab =
@@ -179,6 +212,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [backupType, setBackupType] = useState<'full' | 'database' | 'uploads'>('full');
   const [runningBackup, setRunningBackup] = useState(false);
   const [verifyingBackupId, setVerifyingBackupId] = useState<number | null>(null);
+  const [runningIntegrity, setRunningIntegrity] = useState(false);
 
   // Multi-functional User Management states
   const [userSearch, setUserSearch] = useState('');
@@ -1921,21 +1955,83 @@ export const AdminDashboardPage: React.FC = () => {
                 <span>Action Recommended: Connect Hostinger MySQL for Permanent Storage</span>
               </div>
               <p>
-                This instance is currently using local SQLite at{' '}
+                This instance is currently using SQLite at{' '}
                 <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
                   {backupOverview.summary.dbLocation}
                 </code>
                 . To guarantee all users, admins, biodatas, and settings stay permanently on your
-                Hostinger server across every code deployment, set{' '}
+                Hostinger server across every GitHub code deployment, set{' '}
                 <code className="font-mono">MYSQL_HOST</code>,{' '}
                 <code className="font-mono">MYSQL_DATABASE</code>,{' '}
                 <code className="font-mono">MYSQL_USER</code>, and{' '}
                 <code className="font-mono">MYSQL_PASSWORD</code> in{' '}
                 <strong>Hostinger hPanel &rarr; Node.js &rarr; Environment Variables</strong> (or in{' '}
-                <code className="font-mono">../createbio-storage/.env</code>).
+                <code className="font-mono">~/createbio-storage/.env</code>).
               </p>
             </div>
           )}
+
+          {/* Data Protection Live Telemetry Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-4 space-y-1">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
+                <span>DB Connection Status</span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold border ${
+                    backupOverview?.summary.dbConnected === false
+                      ? 'border-red-200 bg-red-50 text-red-800'
+                      : backupOverview?.summary.dbEngine === 'mysql'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  {backupOverview?.summary.dbConnected === false
+                    ? 'Disconnected'
+                    : backupOverview?.summary.dbEngine === 'mysql'
+                    ? 'MySQL Connected'
+                    : 'SQLite Connected'}
+                </span>
+              </div>
+              <p className="font-display text-lg font-bold text-[#650624]">
+                {backupOverview?.summary.dbPersistent
+                  ? 'Persistent Storage'
+                  : 'Repo-Local Warning'}
+              </p>
+              <p className="text-[11px] text-neutral-500 truncate" title={backupOverview?.summary.dbLocation}>
+                {backupOverview?.summary.dbLocation || 'Checking...'}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-4 space-y-1">
+              <span className="text-xs text-neutral-500 block">Total Registered Users</span>
+              <p className="font-display text-2xl font-bold text-[#650624] tabular-nums">
+                {backupOverview?.summary.totalUsers ?? data.stats.totalUsers}
+              </p>
+              <p className="text-[11px] text-neutral-500">
+                Permanent account records
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-4 space-y-1">
+              <span className="text-xs text-neutral-500 block">Total Admin Accounts</span>
+              <p className="font-display text-2xl font-bold text-[#650624] tabular-nums">
+                {backupOverview?.summary.totalAdmins ?? 1}
+              </p>
+              <p className="text-[11px] text-neutral-500">
+                Protected role-based governance
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-4 space-y-1">
+              <span className="text-xs text-neutral-500 block">Total Saved Biodatas</span>
+              <p className="font-display text-2xl font-bold text-[#650624] tabular-nums">
+                {backupOverview?.summary.totalBiodatas ?? data.stats.totalBiodatas}
+              </p>
+              <p className="text-[11px] text-neutral-500">
+                {backupOverview?.summary.totalFiles ?? backupOverview?.summary.uploadsFileCount ?? 0} uploaded portrait/doc files
+              </p>
+            </div>
+          </div>
 
           {/* Backup Summary KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1972,13 +2068,13 @@ export const AdminDashboardPage: React.FC = () => {
 
             <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
               <div className="flex items-center justify-between text-xs text-neutral-500">
-                <span>Database Storage Status</span>
+                <span>Database Backup Status</span>
                 <Database className="w-4 h-4 text-[#650624]" />
               </div>
               <p className="font-display text-lg font-bold text-neutral-900 capitalize">
                 {backupOverview?.summary.dbEngine === 'mysql'
                   ? 'Hostinger MySQL'
-                  : 'SQLite (Local)'}
+                  : 'SQLite Fallback'}
               </p>
               <p className="text-xs text-neutral-600 truncate" title={backupOverview?.summary.dbLocation}>
                 Status:{' '}
@@ -1993,18 +2089,96 @@ export const AdminDashboardPage: React.FC = () => {
 
             <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
               <div className="flex items-center justify-between text-xs text-neutral-500">
-                <span>Uploads Storage Status</span>
+                <span>File Backup Status</span>
                 <HardDrive className="w-4 h-4 text-[#650624]" />
               </div>
               <p className="font-display text-lg font-bold text-neutral-900 tabular-nums">
                 {backupOverview?.summary.uploadsFileCount ?? 0} Protected Files
               </p>
               <p className="text-xs text-neutral-600">
-                {backupOverview?.summary.uploadsOutsideGit
-                  ? 'Isolated Outside Git & public_html'
-                  : 'Protected Directory'}{' '}
+                {backupOverview?.summary.uploadsBackupStatus === 'verified'
+                  ? 'Backed Up & Verified'
+                  : 'Pending Snapshot'}{' '}
                 · {((backupOverview?.summary.uploadsSizeBytes || 0) / 1024).toFixed(1)} KB
               </p>
+            </div>
+          </div>
+
+          {/* Data Integrity Check Status Panel */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0E2] pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck
+                  className={`w-5 h-5 ${
+                    backupOverview?.summary.integrityStatus === 'failed'
+                      ? 'text-red-700'
+                      : backupOverview?.summary.integrityStatus === 'warning'
+                      ? 'text-amber-700'
+                      : 'text-emerald-700'
+                  }`}
+                />
+                <div>
+                  <h3 className="font-display text-xl font-bold text-[#650624]">
+                    Data Integrity &amp; Deployment Isolation Check
+                  </h3>
+                  <p className="text-xs text-neutral-500">
+                    Overall status:{' '}
+                    <span className="font-semibold uppercase text-neutral-800">
+                      {backupOverview?.summary.integrityStatus || 'ok'}
+                    </span>
+                    {backupOverview?.summary.integrityCheckedAt
+                      ? ` · Checked ${new Date(backupOverview.summary.integrityCheckedAt).toLocaleString()}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={runningIntegrity}
+                onClick={async () => {
+                  setRunningIntegrity(true);
+                  setError('');
+                  setNotice('');
+                  try {
+                    const report = await apiRequest<{ status: string; checks: IntegrityCheckItem[] }>(
+                      '/api/admin/integrity-check',
+                      { method: 'POST' }
+                    );
+                    await loadBackups();
+                    setNotice(`Data integrity check completed: status=${report.status.toUpperCase()}.`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Integrity check failed.');
+                  } finally {
+                    setRunningIntegrity(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] hover:bg-neutral-100 text-xs font-semibold text-[#650624] disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${runningIntegrity ? 'animate-spin' : ''}`} />
+                {runningIntegrity ? 'Checking...' : 'Run Integrity Check'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {(backupOverview?.summary.integrityChecks || []).map((chk) => (
+                <div
+                  key={chk.name}
+                  className={`rounded-lg border p-3 flex items-start gap-2.5 ${
+                    chk.ok
+                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-950'
+                      : 'border-amber-200 bg-amber-50/70 text-amber-950'
+                  }`}
+                >
+                  {chk.ok ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <p className="font-semibold">{chk.name}</p>
+                    <p className="text-neutral-700 mt-0.5">{chk.detail}</p>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -2238,6 +2412,81 @@ export const AdminDashboardPage: React.FC = () => {
                               <Download className="w-3 h-3" /> Encrypted Archive
                             </a>
                           )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Recent Deployment & Restart Audit History */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#EAE0E2] flex items-center justify-between">
+              <div>
+                <h3 className="font-semibold text-neutral-900">
+                  Recent Deployment &amp; Boot Data Verification History
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Verifies that users, admins, biodatas, and files survived each GitHub sync or server restart.
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FCF9F7] border-b border-[#EAE0E2] text-neutral-600">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Timestamp</th>
+                    <th className="px-4 py-3 font-medium">Engine / Version</th>
+                    <th className="px-4 py-3 font-medium">Integrity</th>
+                    <th className="px-4 py-3 font-medium text-right">Users</th>
+                    <th className="px-4 py-3 font-medium text-right">Admins</th>
+                    <th className="px-4 py-3 font-medium text-right">Biodatas</th>
+                    <th className="px-4 py-3 font-medium text-right">Files</th>
+                    <th className="px-4 py-3 font-medium">Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAE0E2]">
+                  {!backupOverview?.deployments || backupOverview.deployments.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-6 text-center text-neutral-500">
+                        No deployment verification events logged yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    backupOverview.deployments.map((dep) => (
+                      <tr key={dep.id} className="hover:bg-[#FCF9F7]/60">
+                        <td className="px-4 py-3 whitespace-nowrap font-medium text-neutral-900">
+                          {new Date(dep.created_at).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="font-mono uppercase">{dep.db_engine}</span>
+                          {dep.git_commit ? (
+                            <span className="ml-1.5 font-mono text-[11px] text-neutral-500">
+                              {dep.git_commit.slice(0, 7)}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded font-semibold uppercase border ${
+                              dep.integrity_status === 'ok'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : dep.integrity_status === 'warning'
+                                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                                : 'border-red-200 bg-red-50 text-red-800'
+                            }`}
+                          >
+                            {dep.integrity_status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">{dep.users_count}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{dep.admins_count}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{dep.biodatas_count}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{dep.files_count}</td>
+                        <td className="px-4 py-3 text-neutral-600 max-w-xs truncate" title={dep.notes}>
+                          {dep.notes}
                         </td>
                       </tr>
                     ))

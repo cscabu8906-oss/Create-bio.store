@@ -15,8 +15,11 @@ import {
   dbGet,
   dbRun,
   getSettingsMap,
+  isDbOutsideGitRepo,
+  isMysqlEngine,
   logUserActivity,
   nowSql,
+  runDataIntegrityCheck,
   todaySql,
   upsertSetting,
 } from './db';
@@ -300,14 +303,29 @@ function isValidEmail(email: string): boolean {
 router.use(attachUser);
 
 // Health & CSRF
-router.get('/health', (_req, res) => {
-  const key = (process.env.GEMINI_API_KEY || '').trim();
-  res.json({
-    status: 'ok',
-    service: 'createbio.store',
-    geminiConfigured: Boolean(key && key !== 'MY_GEMINI_API_KEY'),
-  });
-});
+router.get(
+  '/health',
+  asyncHandler(async (_req, res) => {
+    const key = (process.env.GEMINI_API_KEY || '').trim();
+    let dbConnected = false;
+    try {
+      await dbGet('SELECT 1 as ok');
+      dbConnected = true;
+    } catch {
+      dbConnected = false;
+    }
+    const dbEngine = isMysqlEngine() ? 'mysql' : 'sqlite';
+    const dbPersistent = isMysqlEngine() || isDbOutsideGitRepo();
+    res.status(dbConnected ? 200 : 503).json({
+      status: dbConnected ? 'ok' : 'degraded',
+      service: 'createbio.store',
+      dbConnected,
+      dbEngine,
+      dbPersistent,
+      geminiConfigured: Boolean(key && key !== 'MY_GEMINI_API_KEY'),
+    });
+  })
+);
 
 router.get(
   '/auth/csrf',
@@ -1602,6 +1620,16 @@ router.post(
   asyncHandler(async (_req, res) => {
     await dbRun("UPDATE backup_logs SET alert_acknowledged = 1 WHERE status = 'failed'");
     return res.json({ ok: true });
+  })
+);
+
+router.post(
+  '/admin/integrity-check',
+  verifyCsrf,
+  requireAdmin,
+  asyncHandler(async (_req, res) => {
+    const report = await runDataIntegrityCheck();
+    return res.json(report);
   })
 );
 

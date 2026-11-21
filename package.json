@@ -10,7 +10,13 @@
     "postinstall": "npm run build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "deploy:precheck": "node scripts/pre-deploy-check.mjs --scan-only",
+    "deploy:verify": "node scripts/post-deploy-verify.mjs",
+    "backup:run": "node scripts/run-backup.mjs",
+    "backup:restore": "node scripts/restore-backup.mjs",
+    "db:migrate:mysql": "node scripts/migrate-sqlite-to-mysql.mjs",
+    "test:protection": "node scripts/test-data-protection.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

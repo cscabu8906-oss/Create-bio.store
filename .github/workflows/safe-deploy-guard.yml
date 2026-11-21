@@ -1,0 +1,35 @@
+name: CreateBio Safe Deploy Guard
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify-data-protection:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Scan for destructive SQL & storage policy compliance
+        run: node scripts/pre-deploy-check.mjs --scan-only
+
+      - name: Build production frontend & server bundle
+        run: npm run build
+
+      - name: Run isolated permanent storage, redeploy & backup/restore verification
+        run: node scripts/test-data-protection.mjs

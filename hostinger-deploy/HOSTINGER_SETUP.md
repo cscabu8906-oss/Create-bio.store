@@ -12,13 +12,15 @@ CreateBio supports **both** Hostinger hosting runtimes cleanly while storing all
 1. In **Hostinger hPanel -> Databases -> Management**, create a MySQL database (e.g. `u123456789_createbio`) and a dedicated database user with least-privilege permissions (`SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX, ALTER` — never grant `DROP` or `SUPER` to the runtime web user).
 2. Open **phpMyAdmin** and import `hostinger-deploy/database/schema.sql`.
    - Every table uses `CREATE TABLE IF NOT EXISTS` and `INSERT IGNORE` (non-destructive; never drops or resets existing tables).
-3. If upgrading an older Hostinger MySQL database, import `hostinger-deploy/database/migrations/001_safe_additive_upgrade.sql`.
+3. If upgrading an older Hostinger MySQL database, import both safe additive migrations:
+   - `hostinger-deploy/database/migrations/001_safe_additive_upgrade.sql`
+   - `hostinger-deploy/database/migrations/002_deployment_logs_and_protection.sql`
 
 ---
 
-## 2. Directory Isolation (Separating Git Deployments from Uploads & Backups)
+## 2. Directory Isolation (Separating Git Deployments from Uploads, External `.env` & Backups)
 
-Keep your Git deployment folder strictly for application code. Store uploads and backups outside both `public_html` and the Git repository:
+Keep your Git deployment folder strictly for application code. Store uploads, persistent `.env`, SQLite fallback (if ever used), and backups outside both `public_html` and the Git repository so GitHub auto-sync **never** touches user data:
 
 ```text
 /home/<cpanel-user>/
@@ -28,6 +30,8 @@ Keep your Git deployment folder strictly for application code. Store uploads and
 │   ├── api/index.php
 │   └── scripts/hostinger-backup-cron.php
 ├── createbio-storage/            <-- OUTSIDE public_html & Git (NEVER touched by deploys)
+│   ├── .env                      <-- Persistent server env vars loaded automatically on boot
+│   ├── database/createbio.db     <-- Fallback SQLite path (only if MySQL not yet set)
 │   ├── uploads/users/<id>/...    <-- Protected user portraits & documents
 │   └── backups/                  <-- Encrypted daily archives (.tar.gz.enc / .zip.enc)
 │       ├── .backup.key
@@ -38,15 +42,20 @@ Keep your Git deployment folder strictly for application code. Store uploads and
 
 ---
 
-## 3. Environment Configuration
+## 3. Environment Configuration (Why GitHub Sync Lost Data Before & How It Is Fixed)
 
-### A. Node.js Runtime (`hPanel -> Node.js -> Environment Variables`)
+> **Why data previously disappeared on Hostinger:** Whenever `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` were missing from Hostinger Node.js Environment Variables (and no external `/home/<user>/createbio-storage/.env` existed), the backend fell back to creating a local SQLite file inside the Git deployment folder—which Hostinger overwrites/cleans on every GitHub deployment!
+>
+> **Permanent Fix:** Add your Hostinger MySQL credentials in **hPanel -> Node.js -> Environment Variables** AND/OR save them once in `/home/<cpanel-user>/createbio-storage/.env` (`chmod 600`), which the server (`src/server/env.ts`) and all CLI scripts automatically load on every boot.
+
+### A. Node.js Runtime (`hPanel -> Node.js -> Environment Variables` or `~/createbio-storage/.env`)
 ```env
 NODE_ENV=production
 APP_URL=https://createbio.store
 SESSION_SECRET=<random-64-char-hex>
+GEMINI_API_KEY=<your-server-side-gemini-key>
 
-# Hostinger MySQL Primary Database
+# Hostinger MySQL Primary Database (Permanent across all GitHub syncs)
 DB_ENGINE=mysql
 MYSQL_HOST=127.0.0.1
 MYSQL_PORT=3306
@@ -55,6 +64,7 @@ MYSQL_USER=u123456789_cbadmin
 MYSQL_PASSWORD=<strong-password>
 
 # Protected Storage Outside Git Deployment Dir
+CREATEBIO_STORAGE_ROOT=/home/<cpanel-user>/createbio-storage
 UPLOADS_DIR=/home/<cpanel-user>/createbio-storage/uploads
 BACKUP_DIR=/home/<cpanel-user>/createbio-storage/backups
 BACKUP_RETENTION_DAYS=30
@@ -71,7 +81,16 @@ ALERT_WEBHOOK_URL=
 ALERT_EMAIL=support@createbio.store
 ```
 
-### B. PHP Shared Hosting (`createbio-backend/config.php`)
+### B. Verify Protection & Post-Deploy Health
+```bash
+# 1. Confirm no destructive SQL & check storage isolation
+node scripts/pre-deploy-check.mjs
+
+# 2. Verify live endpoints & persistent DB connection after deploy
+node scripts/post-deploy-verify.mjs --url https://createbio.store
+```
+
+### C. PHP Shared Hosting (`createbio-backend/config.php`)
 Copy `hostinger-deploy/backend/config.php.example` to `/home/<cpanel-user>/createbio-backend/config.php` (`chmod 600`) and populate `db_*`, `uploads_dir`, `backup_dir`, and `backup_encryption_key`.
 
 ---

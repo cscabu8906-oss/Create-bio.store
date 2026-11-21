@@ -1,15 +1,10 @@
-import dotenv from 'dotenv';
+import './env';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import mysql, { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import path from 'path';
 import { BIODATA_TEMPLATES } from '../data/templates';
-
-dotenv.config();
-const externalEnvPath = path.resolve(process.cwd(), '..', 'createbio-storage', '.env');
-if (fs.existsSync(externalEnvPath)) {
-  dotenv.config({ path: externalEnvPath, override: false });
-}
+import { getPersistentStorageRoot, isPathOutsideGitRepo } from './env';
 
 const mysqlHost = (process.env.MYSQL_HOST || process.env.DB_HOST || '').trim();
 const mysqlPort = Number(process.env.MYSQL_PORT || process.env.DB_PORT || 3306);
@@ -28,9 +23,20 @@ let mysqlPool: Pool | null = null;
 function ensureSqlite(): Database.Database {
   if (!sqliteDb) {
     const configuredDbPath = (process.env.SQLITE_DB_PATH || process.env.DATABASE_PATH || '').trim();
-    sqliteDbPath = configuredDbPath
-      ? path.resolve(configuredDbPath)
-      : path.resolve(process.cwd(), 'createbio.db');
+    if (configuredDbPath) {
+      sqliteDbPath = path.resolve(configuredDbPath);
+    } else {
+      const externalDbPath = path.join(getPersistentStorageRoot(), 'database', 'createbio.db');
+      const legacyRepoDbPath = path.resolve(process.cwd(), 'createbio.db');
+      // Never orphan an existing database, while ensuring fresh installs stay OUTSIDE the Git folder
+      if (fs.existsSync(externalDbPath)) {
+        sqliteDbPath = externalDbPath;
+      } else if (fs.existsSync(legacyRepoDbPath)) {
+        sqliteDbPath = legacyRepoDbPath;
+      } else {
+        sqliteDbPath = externalDbPath;
+      }
+    }
     fs.mkdirSync(path.dirname(sqliteDbPath), { recursive: true });
     sqliteDb = new Database(sqliteDbPath);
     sqliteDb.pragma('journal_mode = WAL');
@@ -65,6 +71,12 @@ function ensureMysqlPool(): Pool {
 
 export function isMysqlEngine(): boolean {
   return useMysql;
+}
+
+export function isDbOutsideGitRepo(): boolean {
+  if (useMysql) return true;
+  ensureSqlite();
+  return isPathOutsideGitRepo(sqliteDbPath);
 }
 
 export function getDbLocation(): string {
@@ -402,6 +414,24 @@ async function initMysqlTables(): Promise<void> {
       PRIMARY KEY (id),
       KEY idx_backup_status_created (status, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS deployment_logs (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      app_version VARCHAR(40) NOT NULL DEFAULT '1.0.0',
+      git_commit VARCHAR(64) NOT NULL DEFAULT '',
+      node_env VARCHAR(30) NOT NULL DEFAULT 'production',
+      db_engine VARCHAR(20) NOT NULL DEFAULT 'mysql',
+      db_location VARCHAR(255) NOT NULL DEFAULT '',
+      users_count INT UNSIGNED NOT NULL DEFAULT 0,
+      admins_count INT UNSIGNED NOT NULL DEFAULT 0,
+      biodatas_count INT UNSIGNED NOT NULL DEFAULT 0,
+      files_count INT UNSIGNED NOT NULL DEFAULT 0,
+      integrity_status VARCHAR(20) NOT NULL DEFAULT 'ok',
+      notes TEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      KEY idx_deploy_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
 
   for (const ddl of ddlStatements) {
@@ -620,6 +650,24 @@ function initSqliteTables(): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_backup_status_created ON backup_logs(status, created_at);
+
+    CREATE TABLE IF NOT EXISTS deployment_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      app_version TEXT NOT NULL DEFAULT '1.0.0',
+      git_commit TEXT NOT NULL DEFAULT '',
+      node_env TEXT NOT NULL DEFAULT 'production',
+      db_engine TEXT NOT NULL DEFAULT 'sqlite',
+      db_location TEXT NOT NULL DEFAULT '',
+      users_count INTEGER NOT NULL DEFAULT 0,
+      admins_count INTEGER NOT NULL DEFAULT 0,
+      biodatas_count INTEGER NOT NULL DEFAULT 0,
+      files_count INTEGER NOT NULL DEFAULT 0,
+      integrity_status TEXT NOT NULL DEFAULT 'ok',
+      notes TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_deploy_created ON deployment_logs(created_at);
   `);
 }
 
@@ -822,7 +870,236 @@ export const ALL_DATA_TABLES = [
   'faqs',
   'ad_placements',
   'backup_logs',
+  'deployment_logs',
 ] as const;
+
+export interface IntegrityCheckItem {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface DataIntegrityReport {
+  status: 'ok' | 'warning' | 'failed';
+  dbConnected: boolean;
+  dbEngine: 'mysql' | 'sqlite';
+  dbPersistent: boolean;
+  dbOutsideGit: boolean;
+  counts: {
+    users: number;
+    admins: number;
+    biodatas: number;
+    files: number;
+  };
+  checks: IntegrityCheckItem[];
+  checkedAt: string;
+}
+
+export interface DeploymentLogRow {
+  id: number;
+  app_version: string;
+  git_commit: string;
+  node_env: string;
+  db_engine: string;
+  db_location: string;
+  users_count: number;
+  admins_count: number;
+  biodatas_count: number;
+  files_count: number;
+  integrity_status: string;
+  notes: string;
+  created_at: string;
+}
+
+export async function runDataIntegrityCheck(): Promise<DataIntegrityReport> {
+  const checks: IntegrityCheckItem[] = [];
+  let dbConnected = false;
+  const counts = { users: 0, admins: 0, biodatas: 0, files: 0 };
+
+  try {
+    await dbGet('SELECT 1 as ok');
+    dbConnected = true;
+    checks.push({
+      name: 'Database Connectivity',
+      ok: true,
+      detail: useMysql ? 'Connected to Hostinger MySQL/MariaDB' : 'Connected to SQLite storage',
+    });
+  } catch (err) {
+    checks.push({
+      name: 'Database Connectivity',
+      ok: false,
+      detail: err instanceof Error ? err.message : 'Unable to reach database',
+    });
+  }
+
+  const outsideGit = isDbOutsideGitRepo();
+  const dbPersistent = useMysql || outsideGit;
+  checks.push({
+    name: 'Deployment Isolation (Outside Git Repo)',
+    ok: dbPersistent,
+    detail: useMysql
+      ? 'Primary Hostinger MySQL is completely independent of GitHub deployments'
+      : outsideGit
+      ? 'SQLite file is isolated outside the Git deployment folder'
+      : 'WARNING: Local SQLite file sits inside the Git deployment folder and can be overwritten on redeploy unless MYSQL_* or external SQLITE_DB_PATH is configured',
+  });
+
+  if (dbConnected) {
+    try {
+      const [u, a, b, f] = await Promise.all([
+        dbGet<{ c: number }>('SELECT COUNT(*) as c FROM users'),
+        dbGet<{ c: number }>('SELECT COUNT(*) as c FROM admin_users'),
+        dbGet<{ c: number }>('SELECT COUNT(*) as c FROM biodata_profiles'),
+        dbGet<{ c: number }>('SELECT COUNT(*) as c FROM user_files'),
+      ]);
+      counts.users = Number(u?.c || 0);
+      counts.admins = Number(a?.c || 0);
+      counts.biodatas = Number(b?.c || 0);
+      counts.files = Number(f?.c || 0);
+      checks.push({
+        name: 'Core Tables & Row Counts',
+        ok: true,
+        detail: `${counts.users} users, ${counts.admins} admins, ${counts.biodatas} biodatas, ${counts.files} uploaded files`,
+      });
+    } catch (err) {
+      checks.push({
+        name: 'Core Tables & Row Counts',
+        ok: false,
+        detail: err instanceof Error ? err.message : 'Missing core tables',
+      });
+    }
+
+    if (!useMysql) {
+      try {
+        const db = ensureSqlite();
+        const integrity = db.pragma('integrity_check', { simple: true });
+        const fkIssues = db.pragma('foreign_key_check') as unknown[];
+        checks.push({
+          name: 'SQLite B-Tree & Foreign Key Integrity',
+          ok: integrity === 'ok' && fkIssues.length === 0,
+          detail:
+            integrity === 'ok' && fkIssues.length === 0
+              ? 'SQLite integrity_check=ok, 0 foreign key violations'
+              : `integrity=${String(integrity)}, fk_violations=${fkIssues.length}`,
+        });
+      } catch (err) {
+        checks.push({
+          name: 'SQLite B-Tree & Foreign Key Integrity',
+          ok: false,
+          detail: err instanceof Error ? err.message : 'SQLite pragma check failed',
+        });
+      }
+    } else {
+      try {
+        const orphanBio = await dbGet<{ c: number }>(
+          'SELECT COUNT(*) as c FROM biodata_profiles bp LEFT JOIN users u ON u.id = bp.user_id WHERE u.id IS NULL'
+        );
+        const orphanFiles = await dbGet<{ c: number }>(
+          'SELECT COUNT(*) as c FROM user_files uf LEFT JOIN users u ON u.id = uf.user_id WHERE u.id IS NULL'
+        );
+        const orphanTotal = Number(orphanBio?.c || 0) + Number(orphanFiles?.c || 0);
+        checks.push({
+          name: 'Relational Referential Integrity',
+          ok: orphanTotal === 0,
+          detail:
+            orphanTotal === 0
+              ? 'Zero orphaned biodata or file records detected'
+              : `Detected ${orphanTotal} orphaned child record(s)`,
+        });
+      } catch (err) {
+        checks.push({
+          name: 'Relational Referential Integrity',
+          ok: false,
+          detail: err instanceof Error ? err.message : 'Referential check failed',
+        });
+      }
+    }
+  }
+
+  const hasFatal = !dbConnected || checks.some((c) => !c.ok && c.name !== 'Deployment Isolation (Outside Git Repo)');
+  const status: 'ok' | 'warning' | 'failed' = hasFatal
+    ? 'failed'
+    : !dbPersistent || checks.some((c) => !c.ok)
+    ? 'warning'
+    : 'ok';
+
+  return {
+    status,
+    dbConnected,
+    dbEngine: useMysql ? 'mysql' : 'sqlite',
+    dbPersistent,
+    dbOutsideGit: outsideGit,
+    counts,
+    checks,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function recordDeploymentEvent(): Promise<void> {
+  try {
+    const report = await runDataIntegrityCheck();
+    const gitCommit = (
+      process.env.GITHUB_SHA ||
+      process.env.GIT_COMMIT ||
+      process.env.COMMIT_SHA ||
+      ''
+    )
+      .trim()
+      .slice(0, 64);
+    const appVersion = (process.env.npm_package_version || '1.0.0').slice(0, 40);
+    const nodeEnv = (process.env.NODE_ENV || 'development').slice(0, 30);
+    const safeLoc = useMysql ? getDbLocation().replace(/:[^@]*@/, ':***@') : path.basename(getDbLocation());
+
+    if (!useMysql) {
+      console.warn(
+        `[CreateBio Storage Notice] Active database engine is SQLite (${getDbLocation()}). ` +
+          `For permanent Hostinger production storage across GitHub syncs, configure MYSQL_HOST, MYSQL_DATABASE, MYSQL_USER, and MYSQL_PASSWORD in Hostinger hPanel or ${getPersistentStorageRoot()}/.env.`
+      );
+    }
+
+    // Deduplicate rapid dev restarts within 120 seconds when commit & engine haven't changed
+    const latest = await dbGet<DeploymentLogRow>(
+      'SELECT * FROM deployment_logs ORDER BY id DESC LIMIT 1'
+    );
+    if (latest) {
+      const ageMs = Date.now() - new Date(latest.created_at).getTime();
+      if (
+        Number.isFinite(ageMs) &&
+        ageMs < 120_000 &&
+        latest.git_commit === gitCommit &&
+        latest.db_engine === report.dbEngine
+      ) {
+        return;
+      }
+    }
+
+    const notes = report.dbPersistent
+      ? 'Non-destructive startup complete; existing records and uploads preserved.'
+      : 'Started in local SQLite fallback inside repository; configure Hostinger MySQL for permanent persistence.';
+
+    await dbRun(
+      `INSERT INTO deployment_logs (
+        app_version, git_commit, node_env, db_engine, db_location,
+        users_count, admins_count, biodatas_count, files_count, integrity_status, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        appVersion,
+        gitCommit,
+        nodeEnv,
+        report.dbEngine,
+        safeLoc.slice(0, 255),
+        report.counts.users,
+        report.counts.admins,
+        report.counts.biodatas,
+        report.counts.files,
+        report.status,
+        notes,
+      ]
+    );
+  } catch {
+    // Non-blocking audit record
+  }
+}
 
 export async function getAllTableSnapshots(): Promise<Record<string, unknown[]>> {
   const snapshot: Record<string, unknown[]> = {};

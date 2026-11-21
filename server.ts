@@ -1,10 +1,10 @@
-import 'dotenv/config';
+import './src/server/env';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { startBackupScheduler } from './src/server/backup';
-import { getSettingsMap, initDatabase } from './src/server/db';
+import { getSettingsMap, initDatabase, recordDeploymentEvent } from './src/server/db';
 import apiRouter from './src/server/routes';
 import { BIODATA_TEMPLATES } from './src/data/templates';
 
@@ -12,6 +12,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   await initDatabase();
+  await recordDeploymentEvent();
   startBackupScheduler();
 
   const app = express();
