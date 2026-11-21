@@ -1,18 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   Clock,
   Copy,
+  Database,
   Download,
   Edit3,
   ExternalLink,
+  HardDrive,
   KeyRound,
+  Lock,
   LogOut,
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   ShieldOff,
   Trash2,
   UserPlus,
@@ -90,9 +95,55 @@ interface AdminDashboardData {
   }>;
 }
 
+interface BackupLogRow {
+  id: number;
+  backup_type: string;
+  status: 'success' | 'failed';
+  archive_name: string;
+  db_size_bytes: number;
+  uploads_size_bytes: number;
+  total_size_bytes: number;
+  sha256_checksum: string;
+  encrypted: number;
+  verified: number;
+  external_status: string;
+  triggered_by: string;
+  alert_acknowledged: number;
+  duration_ms: number;
+  notes: string;
+  created_at: string;
+}
+
+interface AdminBackupOverview {
+  summary: {
+    lastSuccessfulAt: string | null;
+    lastSuccessArchive: string | null;
+    lastSuccessSizeBytes: number;
+    nextScheduledAt: string;
+    cronScheduleLabel: string;
+    retentionDays: number;
+    dbEngine: string;
+    dbLocation: string;
+    dbSizeBytes: number;
+    dbBackupStatus: string;
+    uploadsDir: string;
+    uploadsOutsideGit: boolean;
+    uploadsFileCount: number;
+    uploadsSizeBytes: number;
+    uploadsBackupStatus: string;
+    backupsDir: string;
+    backupsOutsideGit: boolean;
+    encryptionKeyFromEnv: boolean;
+    externalStorageConfigured: boolean;
+    activeFailureAlert: BackupLogRow | null;
+  };
+  logs: BackupLogRow[];
+}
+
 type AdminTab =
   | 'settings'
   | 'google'
+  | 'backups'
   | 'users'
   | 'templates'
   | 'payments'
@@ -123,6 +174,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [newFaqA, setNewFaqA] = useState('');
   const [newFaqCat, setNewFaqCat] = useState('General');
 
+  // Backups & Storage state
+  const [backupOverview, setBackupOverview] = useState<AdminBackupOverview | null>(null);
+  const [backupType, setBackupType] = useState<'full' | 'database' | 'uploads'>('full');
+  const [runningBackup, setRunningBackup] = useState(false);
+  const [verifyingBackupId, setVerifyingBackupId] = useState<number | null>(null);
+
   // Multi-functional User Management states
   const [userSearch, setUserSearch] = useState('');
   const [userPlanFilter, setUserPlanFilter] = useState<'all' | 'free' | 'premium'>('all');
@@ -149,15 +206,27 @@ export const AdminDashboardPage: React.FC = () => {
   const [deleteTargetUser, setDeleteTargetUser] = useState<AdminUserRow | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
+  const loadBackups = useCallback(async () => {
+    try {
+      const bRes = await apiRequest<AdminBackupOverview>('/api/admin/backups');
+      setBackupOverview(bRes);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
   const loadDashboard = useCallback(async () => {
     try {
-      const res = await apiRequest<AdminDashboardData>('/api/admin/dashboard');
+      const [res] = await Promise.all([
+        apiRequest<AdminDashboardData>('/api/admin/dashboard'),
+        loadBackups(),
+      ]);
       setData(res);
       setSettingsDraft(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load admin console.');
     }
-  }, []);
+  }, [loadBackups]);
 
   useEffect(() => {
     if (!authLoading && !admin) {
@@ -481,6 +550,43 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
       </div>
 
+      {backupOverview?.summary.activeFailureAlert && (
+        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-sm text-red-900">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">
+                Automated Backup Failure Alert (
+                {new Date(backupOverview.summary.activeFailureAlert.created_at).toLocaleString()})
+              </p>
+              <p className="text-xs text-red-800 mt-0.5">
+                {backupOverview.summary.activeFailureAlert.notes ||
+                  'Last scheduled backup did not complete cleanly.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('backups')}
+              className="px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800"
+            >
+              Inspect Backups
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await apiRequest('/api/admin/backups/alerts/acknowledge', { method: 'POST' });
+                await loadBackups();
+              }}
+              className="px-3 py-1.5 rounded-lg border border-red-300 bg-white text-xs font-medium text-red-800 hover:bg-red-100"
+            >
+              Acknowledge
+            </button>
+          </div>
+        </div>
+      )}
+
       {notice && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
           {notice}
@@ -525,6 +631,7 @@ export const AdminDashboardPage: React.FC = () => {
           [
             ['settings', 'Pricing, AI & Site Settings'],
             ['google', 'Google Console & Analytics'],
+            ['backups', 'Backups & Storage'],
             ['users', 'Users'],
             ['templates', 'Templates'],
             ['payments', 'Payments & Refunds'],
@@ -1759,6 +1866,351 @@ export const AdminDashboardPage: React.FC = () => {
                 >
                   Open Google Analytics <ExternalLink className="w-3.5 h-3.5" />
                 </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {data && tab === 'backups' && (
+        <div className="space-y-6">
+          {/* Backup Summary KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
+                <span>Last Successful Backup</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+              </div>
+              <p className="font-display text-lg font-bold text-[#650624]">
+                {backupOverview?.summary.lastSuccessfulAt
+                  ? new Date(backupOverview.summary.lastSuccessfulAt).toLocaleString()
+                  : 'Not run yet'}
+              </p>
+              <p className="text-xs text-neutral-500 truncate">
+                {backupOverview?.summary.lastSuccessArchive || 'Click Run Manual Backup to start'}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
+                <span>Next Scheduled Backup</span>
+                <Clock className="w-4 h-4 text-[#A30D3B]" />
+              </div>
+              <p className="font-display text-lg font-bold text-neutral-900">
+                {backupOverview?.summary.nextScheduledAt
+                  ? new Date(backupOverview.summary.nextScheduledAt).toLocaleString()
+                  : 'Daily 02:00 UTC'}
+              </p>
+              <p className="text-xs text-neutral-500">
+                {backupOverview?.summary.cronScheduleLabel || 'Daily at 02:00 UTC'} ·{' '}
+                {backupOverview?.summary.retentionDays ?? 30}-day retention
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
+                <span>Database Backup Status</span>
+                <Database className="w-4 h-4 text-[#650624]" />
+              </div>
+              <p className="font-display text-lg font-bold text-neutral-900 capitalize">
+                {backupOverview?.summary.dbEngine === 'mysql'
+                  ? 'Hostinger MySQL'
+                  : 'SQLite (Local)'}
+              </p>
+              <p className="text-xs text-neutral-600">
+                Status:{' '}
+                <span className="font-semibold text-emerald-800">
+                  {backupOverview?.summary.dbBackupStatus === 'verified'
+                    ? 'Verified & Encrypted'
+                    : 'Pending First Snapshot'}
+                </span>{' '}
+                · {((backupOverview?.summary.dbSizeBytes || 0) / 1024).toFixed(1)} KB
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
+                <span>Uploads Storage Status</span>
+                <HardDrive className="w-4 h-4 text-[#650624]" />
+              </div>
+              <p className="font-display text-lg font-bold text-neutral-900 tabular-nums">
+                {backupOverview?.summary.uploadsFileCount ?? 0} Protected Files
+              </p>
+              <p className="text-xs text-neutral-600">
+                {backupOverview?.summary.uploadsOutsideGit
+                  ? 'Isolated Outside Git & public_html'
+                  : 'Protected Directory'}{' '}
+                · {((backupOverview?.summary.uploadsSizeBytes || 0) / 1024).toFixed(1)} KB
+              </p>
+            </div>
+          </div>
+
+          {/* Manual Trigger & Security Architecture */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#EAE0E2] pb-4">
+              <div>
+                <h2 className="font-display text-2xl font-bold text-[#650624]">
+                  Encrypted Server Backups &amp; Permanent Storage
+                </h2>
+                <p className="text-xs text-neutral-600 mt-0.5">
+                  Creates an AES-256-GCM encrypted archive verified by SHA-256 checksum outside the
+                  Git repository.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <select
+                  value={backupType}
+                  onChange={(e) =>
+                    setBackupType(e.target.value as 'full' | 'database' | 'uploads')
+                  }
+                  className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] px-3 py-2 text-xs font-medium"
+                >
+                  <option value="full">Full Backup (Database + Uploads + Config)</option>
+                  <option value="database">Database Only</option>
+                  <option value="uploads">Uploaded Files Only</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={runningBackup}
+                  onClick={async () => {
+                    setNotice('');
+                    setError('');
+                    setRunningBackup(true);
+                    try {
+                      const res = await apiRequest<
+                        AdminBackupOverview & { ok: boolean; log: BackupLogRow }
+                      >('/api/admin/backups/run', {
+                        method: 'POST',
+                        body: JSON.stringify({ backupType }),
+                      });
+                      setBackupOverview({ summary: res.summary, logs: res.logs });
+                      setNotice(
+                        `Encrypted backup completed & verified: ${res.log.archive_name} (${(
+                          res.log.total_size_bytes / 1024
+                        ).toFixed(1)} KB)`
+                      );
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Manual backup failed.');
+                      await loadBackups();
+                    } finally {
+                      setRunningBackup(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${runningBackup ? 'animate-spin' : ''}`} />
+                  {runningBackup ? 'Encrypting & Verifying...' : 'Run Manual Backup Now'}
+                </button>
+              </div>
+            </div>
+
+            {backupOverview && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-3.5 space-y-1">
+                  <p className="font-semibold text-[#650624] flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" /> Encryption &amp; Isolation
+                  </p>
+                  <p className="text-neutral-700">
+                    Cipher: <span className="font-mono">AES-256-GCM + SHA-256</span>
+                  </p>
+                  <p className="text-neutral-600 truncate" title={backupOverview.summary.backupsDir}>
+                    Dir: <span className="font-mono">{backupOverview.summary.backupsDir}</span>
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-3.5 space-y-1">
+                  <p className="font-semibold text-[#650624] flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Git Deployment Protection
+                  </p>
+                  <p className="text-neutral-700">
+                    Uploads outside Git:{' '}
+                    <span className="font-semibold text-emerald-800">
+                      {backupOverview.summary.uploadsOutsideGit ? 'Yes (Protected)' : 'Configured'}
+                    </span>
+                  </p>
+                  <p className="text-neutral-700">
+                    Backups outside Git:{' '}
+                    <span className="font-semibold text-emerald-800">
+                      {backupOverview.summary.backupsOutsideGit ? 'Yes (Protected)' : 'Configured'}
+                    </span>
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-3.5 space-y-1">
+                  <p className="font-semibold text-[#650624]">Off-Site External Copy</p>
+                  <p className="text-neutral-700">
+                    Remote S3 / R2 / Webhook:{' '}
+                    <span className="font-semibold">
+                      {backupOverview.summary.externalStorageConfigured
+                        ? 'Configured (Automatic Sync)'
+                        : 'Set BACKUP_REMOTE_S3_* in Env'}
+                    </span>
+                  </p>
+                  <p className="text-neutral-600">
+                    Key Source:{' '}
+                    {backupOverview.summary.encryptionKeyFromEnv
+                      ? 'Environment Secret'
+                      : 'Protected Server Keyfile'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Backup History Table */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#EAE0E2] flex items-center justify-between">
+              <h3 className="font-semibold text-neutral-900">Backup History &amp; Integrity Log</h3>
+              <button
+                type="button"
+                onClick={() => loadBackups()}
+                className="text-xs font-medium text-[#A30D3B] hover:underline inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" /> Refresh Logs
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FCF9F7] border-b border-[#EAE0E2] text-neutral-600">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Date &amp; Time</th>
+                    <th className="px-4 py-3 font-medium">Type</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium text-right">DB Size</th>
+                    <th className="px-4 py-3 font-medium text-right">Uploads</th>
+                    <th className="px-4 py-3 font-medium text-right">Archive Size</th>
+                    <th className="px-4 py-3 font-medium">SHA-256</th>
+                    <th className="px-4 py-3 font-medium">External</th>
+                    <th className="px-4 py-3 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAE0E2]">
+                  {!backupOverview || backupOverview.logs.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-8 text-center text-neutral-500">
+                        No automated or manual backup runs recorded yet. Click &ldquo;Run Manual
+                        Backup Now&rdquo; above to create your first encrypted snapshot.
+                      </td>
+                    </tr>
+                  ) : (
+                    backupOverview.logs.map((log) => (
+                      <tr key={log.id} className="hover:bg-[#FCF9F7]/60">
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-medium text-neutral-900">
+                            {new Date(log.created_at).toLocaleString()}
+                          </div>
+                          <div className="text-[11px] text-neutral-500 capitalize">
+                            Trigger: {log.triggered_by}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 capitalize font-medium">{log.backup_type}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded font-semibold capitalize border ${
+                              log.status === 'success'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : 'border-red-200 bg-red-50 text-red-800'
+                            }`}
+                          >
+                            {log.status}
+                            {log.verified ? ' · Verified' : ''}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {(log.db_size_bytes / 1024).toFixed(1)} KB
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {(log.uploads_size_bytes / 1024).toFixed(1)} KB
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums font-medium">
+                          {(log.total_size_bytes / 1024).toFixed(1)} KB
+                        </td>
+                        <td
+                          className="px-4 py-3 font-mono text-[11px] text-neutral-600"
+                          title={log.sha256_checksum}
+                        >
+                          {log.sha256_checksum ? `${log.sha256_checksum.slice(0, 12)}...` : '—'}
+                        </td>
+                        <td className="px-4 py-3 capitalize text-neutral-600">
+                          {log.external_status.replace(/_/g, ' ')}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            disabled={verifyingBackupId === log.id || log.status !== 'success'}
+                            onClick={async () => {
+                              setNotice('');
+                              setError('');
+                              setVerifyingBackupId(log.id);
+                              try {
+                                const res = await apiRequest<{
+                                  ok: boolean;
+                                  sha256: string;
+                                  error?: string;
+                                }>(`/api/admin/backups/${log.id}/verify`, { method: 'POST' });
+                                if (res.ok) {
+                                  setNotice(
+                                    `Backup #${log.id} verified OK (AES-256-GCM decrypt + SHA-256 ${res.sha256.slice(0, 12)}...).`
+                                  );
+                                } else {
+                                  setError(res.error || 'Backup verification failed.');
+                                }
+                                await loadBackups();
+                              } catch (err) {
+                                setError(
+                                  err instanceof Error ? err.message : 'Verification failed.'
+                                );
+                              } finally {
+                                setVerifyingBackupId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#EAE0E2] hover:bg-[#FCF9F7] font-medium disabled:opacity-50"
+                          >
+                            <ShieldCheck className="w-3 h-3 text-emerald-700" />
+                            {verifyingBackupId === log.id ? 'Checking...' : 'Verify'}
+                          </button>
+                          {log.status === 'success' && (
+                            <a
+                              href={`/api/admin/backups/${log.id}/download`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#EAE0E2] hover:bg-[#FCF9F7] font-medium"
+                            >
+                              <Download className="w-3 h-3" /> Encrypted Archive
+                            </a>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Documented Restore Procedure */}
+          <div className="rounded-xl border border-[#EAE0E2] bg-white p-6 space-y-3 text-xs text-neutral-700">
+            <h3 className="font-display text-xl font-bold text-[#650624]">
+              Documented Restore Procedure
+            </h3>
+            <p>
+              Follow these non-destructive steps to verify and restore database records or user
+              uploads from an encrypted CreateBio backup archive:
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+              <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-4 space-y-1.5">
+                <p className="font-semibold text-[#650624]">1. Verify &amp; Decrypt Archive</p>
+                <code className="block rounded bg-white border border-[#EAE0E2] p-2 font-mono text-[11px] break-all">
+                  node scripts/restore-backup.mjs &lt;archive.tar.gz.enc&gt; --extract-dir /tmp/restore
+                </code>
+              </div>
+              <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-4 space-y-1.5">
+                <p className="font-semibold text-[#650624]">2. Non-Destructive DB Restore</p>
+                <code className="block rounded bg-white border border-[#EAE0E2] p-2 font-mono text-[11px] break-all">
+                  mysql -u &lt;db_user&gt; -p &lt;db_name&gt; &lt; /tmp/restore/database/dump.sql
+                </code>
+              </div>
+              <div className="rounded-lg border border-[#EAE0E2] bg-[#FCF9F7] p-4 space-y-1.5">
+                <p className="font-semibold text-[#650624]">3. Restore User Uploads</p>
+                <code className="block rounded bg-white border border-[#EAE0E2] p-2 font-mono text-[11px] break-all">
+                  rsync -av /tmp/restore/uploads/ /home/&lt;user&gt;/createbio-storage/uploads/
+                </code>
               </div>
             </div>
           </div>

@@ -1,18 +1,32 @@
 <?php
 /**
  * CreateBio (createbio.store) — Protected Backend Configuration
- * Place this file OUTSIDE public_html (e.g. /home/u123456789/createbio-backend/config.php)
+ * Place this file OUTSIDE public_html and OUTSIDE your Git deployment folder:
+ * e.g. /home/u123456789/createbio-backend/config.php
  */
 
 return [
     'app_url' => 'https://createbio.store',
     'env' => 'production',
 
-    // Hostinger MySQL Credentials
+    // Hostinger MySQL/MariaDB Credentials
     'db_host' => '127.0.0.1',
+    'db_port' => 3306,
     'db_name' => 'u123456789_createbio',
     'db_user' => 'u123456789_cbadmin',
     'db_pass' => 'REPLACE_WITH_STRONG_MYSQL_PASSWORD',
+
+    // Server File & Backup Storage (MUST be outside public_html & Git deploy directory)
+    'uploads_dir' => '/home/u123456789/createbio-storage/uploads',
+    'backup_dir' => '/home/u123456789/createbio-storage/backups',
+    'backup_retention_days' => 30,
+    // Generate 64-char hex key via: openssl rand -hex 32
+    'backup_encryption_key' => 'REPLACE_WITH_64_CHAR_HEX_KEY',
+
+    // External Off-Site Encrypted Backup Webhook / Remote Object Storage (Optional)
+    'backup_remote_webhook_url' => '',
+    'alert_webhook_url' => '',
+    'alert_email' => 'support@createbio.store',
 
     // Google Gemini API Key (Server-side only — never expose to React frontend)
     'gemini_api_key' => 'REPLACE_WITH_GEMINI_API_KEY',
@@ -22,7 +36,8 @@ return [
     'razorpay_key_id' => 'rzp_test_REPLACE_ME',
     'razorpay_key_secret' => 'REPLACE_WITH_RAZORPAY_SECRET',
 
-    // Session & CSRF Secrets
+    // Session & CSRF Security (10-minute automatic inactivity timeout = 600s)
     'session_name' => 'cb_session',
-    'session_lifetime' => 604800,
+    'admin_session_name' => 'cb_admin_session',
+    'session_timeout_seconds' => 600,
 ];

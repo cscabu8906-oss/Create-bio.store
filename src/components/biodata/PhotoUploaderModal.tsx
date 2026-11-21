@@ -1,5 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import { apiRequest } from '../../lib/api';
 
 interface PhotoUploaderModalProps {
   currentPhoto?: string;
@@ -14,10 +16,13 @@ export const PhotoUploaderModal: React.FC<PhotoUploaderModalProps> = ({
   onApply,
   onClose,
 }) => {
+  const { user } = useApp();
   const [imageSrc, setImageSrc] = useState<string>(currentPhoto || '');
+  const [selectedFileName, setSelectedFileName] = useState<string>('portrait.jpg');
   const [zoom, setZoom] = useState<number>(1);
   const [offsetX, setOffsetX] = useState<number>(0);
   const [offsetY, setOffsetY] = useState<number>(0);
+  const [uploading, setUploading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const imgRef = useRef<HTMLImageElement | null>(null);
 
@@ -35,6 +40,7 @@ export const PhotoUploaderModal: React.FC<PhotoUploaderModalProps> = ({
       return;
     }
 
+    setSelectedFileName(file.name || 'portrait.jpg');
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -47,40 +53,62 @@ export const PhotoUploaderModal: React.FC<PhotoUploaderModalProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleCropAndApply = () => {
+  const handleCropAndApply = async () => {
     if (!imageSrc) {
       setError('Please select a photo first.');
       return;
     }
     const img = imgRef.current;
-    if (!img) {
-      onApply(imageSrc);
-      onClose();
+    let outputDataUrl = imageSrc;
+
+    if (img) {
+      const canvas = document.createElement('canvas');
+      const outW = 400;
+      const outH = 500;
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.fillStyle = '#FCF9F7';
+      ctx.fillRect(0, 0, outW, outH);
+
+      const naturalW = img.naturalWidth || outW;
+      const naturalH = img.naturalHeight || outH;
+      const baseScale = Math.max(outW / naturalW, outH / naturalH);
+      const drawW = naturalW * baseScale * zoom;
+      const drawH = naturalH * baseScale * zoom;
+      const drawX = (outW - drawW) / 2 + offsetX;
+      const drawY = (outH - drawH) / 2 + offsetY;
+
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      outputDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    }
+
+    if (user && outputDataUrl.startsWith('data:image/')) {
+      setUploading(true);
+      setError('');
+      try {
+        const res = await apiRequest<{ file: { id: number; url: string } }>('/api/files/upload', {
+          method: 'POST',
+          body: JSON.stringify({
+            category: 'portrait',
+            originalName: selectedFileName,
+            mimeType: 'image/jpeg',
+            base64Data: outputDataUrl,
+          }),
+        });
+        onApply(res.file.url);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to upload photo to server storage.');
+      } finally {
+        setUploading(false);
+      }
       return;
     }
 
-    const canvas = document.createElement('canvas');
-    const outW = 400;
-    const outH = 500;
-    canvas.width = outW;
-    canvas.height = outH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.fillStyle = '#FCF9F7';
-    ctx.fillRect(0, 0, outW, outH);
-
-    const naturalW = img.naturalWidth || outW;
-    const naturalH = img.naturalHeight || outH;
-    const baseScale = Math.max(outW / naturalW, outH / naturalH);
-    const drawW = naturalW * baseScale * zoom;
-    const drawH = naturalH * baseScale * zoom;
-    const drawX = (outW - drawW) / 2 + offsetX;
-    const drawY = (outH - drawH) / 2 + offsetY;
-
-    ctx.drawImage(img, drawX, drawY, drawW, drawH);
-    const cropped = canvas.toDataURL('image/jpeg', 0.9);
-    onApply(cropped);
+    onApply(outputDataUrl);
     onClose();
   };
 
@@ -208,10 +236,11 @@ export const PhotoUploaderModal: React.FC<PhotoUploaderModalProps> = ({
             </button>
             <button
               type="button"
+              disabled={uploading}
               onClick={handleCropAndApply}
-              className="px-5 py-2 text-sm font-medium text-white bg-[#A30D3B] hover:bg-[#650624] rounded-lg"
+              className="px-5 py-2 text-sm font-medium text-white bg-[#A30D3B] hover:bg-[#650624] rounded-lg disabled:opacity-60"
             >
-              Apply Portrait
+              {uploading ? 'Saving Portrait...' : 'Apply Portrait'}
             </button>
           </div>
         </div>

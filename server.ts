@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { startBackupScheduler } from './src/server/backup';
 import { getSettingsMap, initDatabase } from './src/server/db';
 import apiRouter from './src/server/routes';
 import { BIODATA_TEMPLATES } from './src/data/templates';
@@ -12,7 +13,8 @@ dotenv.config();
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
-  initDatabase();
+  await initDatabase();
+  startBackupScheduler();
 
   const app = express();
   app.set('trust proxy', 1);
@@ -24,7 +26,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '12mb' }));
   app.use(cookieParser());
 
   // Dynamic robots.txt (includes Content-Signal directive & AI crawler permissions)
@@ -584,8 +586,8 @@ async function startServer() {
     ].join('\n');
   };
 
-  const getGoogleIntegrationsConfig = () => {
-    const s = getSettingsMap();
+  const getGoogleIntegrationsConfig = async () => {
+    const s = await getSettingsMap();
     const rawGaId = (s.ga_measurement_id || process.env.GA_MEASUREMENT_ID || 'G-QZXZEYDCM3')
       .trim()
       .toUpperCase()
@@ -612,8 +614,8 @@ async function startServer() {
     return { gaId, gaEnabled, gscCode, gscHtmlToken: rawFileToken };
   };
 
-  const injectGoogleTags = (html: string): string => {
-    const { gaId, gaEnabled, gscCode } = getGoogleIntegrationsConfig();
+  const injectGoogleTags = async (html: string): Promise<string> => {
+    const { gaId, gaEnabled, gscCode } = await getGoogleIntegrationsConfig();
     const snippets: string[] = [];
 
     if (gscCode && !html.includes('name="google-site-verification"')) {
@@ -632,8 +634,8 @@ async function startServer() {
   };
 
   // Google Search Console HTML File Verification endpoint (/googleXXXXXXXXXXXXXXXX.html)
-  app.get(/^\/google([A-Za-z0-9_-]{6,64})\.html$/, (req, res, next) => {
-    const { gscHtmlToken } = getGoogleIntegrationsConfig();
+  app.get(/^\/google([A-Za-z0-9_-]{6,64})\.html$/, async (req, res, next) => {
+    const { gscHtmlToken } = await getGoogleIntegrationsConfig();
     const requestedToken = req.params[0];
     if (gscHtmlToken && requestedToken === gscHtmlToken) {
       return res
@@ -701,10 +703,10 @@ async function startServer() {
             .send(buildMarkdownForRoute(req.path, baseUrl));
         }
 
-        const googleCfg = getGoogleIntegrationsConfig();
+        const googleCfg = await getGoogleIntegrationsConfig();
         if (googleCfg.gscCode || (googleCfg.gaEnabled && googleCfg.gaId)) {
           try {
-            const rawHtml = injectGoogleTags(
+            const rawHtml = await injectGoogleTags(
               fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8')
             );
             const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
@@ -721,7 +723,7 @@ async function startServer() {
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distPath, { dotfiles: 'allow', index: false }));
-    app.get('*', (req, res) => {
+    app.get('*', async (req, res) => {
       const indexFile = path.join(distPath, 'index.html');
       if (!fs.existsSync(indexFile)) {
         return res.status(404).send('Build output not found. Run npm run build first.');
@@ -779,7 +781,7 @@ async function startServer() {
           );
       }
 
-      html = injectGoogleTags(html);
+      html = await injectGoogleTags(html);
 
       return res.type('html').send(html);
     });

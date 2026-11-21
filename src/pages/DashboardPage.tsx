@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Clock, FileText, LogOut, Plus, Trash2 } from 'lucide-react';
+import { Clock, ExternalLink, FileText, LogOut, Plus, Trash2, Upload } from 'lucide-react';
 import { formatSessionCountdown, useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
@@ -13,6 +13,17 @@ interface PaymentRecord {
   currency: string;
   plan_code: string;
   status: string;
+  created_at: string;
+}
+
+interface StoredFileItem {
+  id: number;
+  url: string;
+  file_category: 'portrait' | 'document';
+  original_name: string;
+  mime_type: string;
+  byte_size: number;
+  sha256: string;
   created_at: string;
 }
 
@@ -29,8 +40,17 @@ export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const [biodatas, setBiodatas] = useState<BiodataRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [storedFiles, setStoredFiles] = useState<StoredFileItem[]>([]);
+  const [fileUploading, setFileUploading] = useState(false);
+  const [fileError, setFileError] = useState('');
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
+
+  const loadFiles = () => {
+    apiRequest<{ files: StoredFileItem[] }>('/api/files')
+      .then((res) => setStoredFiles(res.files || []))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -44,6 +64,7 @@ export const DashboardPage: React.FC = () => {
       apiRequest<{ payments: PaymentRecord[] }>('/api/payments/history')
         .then((res) => setPayments(res.payments))
         .catch(() => {});
+      loadFiles();
     }
   }, [user, authLoading, navigate]);
 
@@ -198,6 +219,111 @@ export const DashboardPage: React.FC = () => {
                 >
                   Edit
                 </Link>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Protected Uploaded Photos & Documents */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-[#650624]">
+              Uploaded Photos &amp; Documents
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Stored privately on protected server storage (accessible only to your account).
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#EAE0E2] bg-white hover:bg-[#FCF9F7] text-xs font-semibold text-[#650624] cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            {fileUploading ? 'Uploading...' : 'Upload Document / Photo'}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              disabled={fileUploading}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                setFileError('');
+                if (f.size > 5 * 1024 * 1024) {
+                  setFileError('File size must be 5 MB or smaller.');
+                  return;
+                }
+                setFileUploading(true);
+                const reader = new FileReader();
+                reader.onload = async () => {
+                  try {
+                    await apiRequest('/api/files/upload', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        category: f.type === 'application/pdf' ? 'document' : 'portrait',
+                        originalName: f.name,
+                        mimeType: f.type,
+                        base64Data: String(reader.result || ''),
+                      }),
+                    });
+                    loadFiles();
+                  } catch (err) {
+                    setFileError(err instanceof Error ? err.message : 'File upload failed.');
+                  } finally {
+                    setFileUploading(false);
+                  }
+                };
+                reader.readAsDataURL(f);
+              }}
+              className="sr-only"
+            />
+          </label>
+        </div>
+
+        {fileError && (
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            {fileError}
+          </p>
+        )}
+
+        {storedFiles.length === 0 ? (
+          <div className="rounded-xl border border-[#EAE0E2] bg-[#FCF9F7] p-6 text-xs text-neutral-600">
+            No private photos or biodata documents uploaded yet. Cropped portrait photos from the
+            builder are automatically saved here when signed in.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {storedFiles.map((f) => (
+              <div
+                key={f.id}
+                className="rounded-xl border border-[#EAE0E2] bg-white p-4 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-sm text-neutral-900 truncate">{f.original_name}</p>
+                  <p className="text-xs text-neutral-500 mt-0.5 capitalize">
+                    {f.file_category} · {(f.byte_size / 1024).toFixed(1)} KB ·{' '}
+                    {new Date(f.created_at).toLocaleDateString()}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={f.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Open
+                  </a>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest(`/api/files/${f.id}`, { method: 'DELETE' });
+                      loadFiles();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
+                  >
+                    <Trash2 className="w-3 h-3" /> Delete
+                  </button>
+                </div>
               </div>
             ))}
           </div>
