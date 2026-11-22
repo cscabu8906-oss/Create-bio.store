@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Clock, Shield } from 'lucide-react';
+import { ArrowLeft, Clock, KeyRound, Shield } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
+
+interface PendingTwoFactorChallenge {
+  challengeToken: string;
+  email: string;
+  name: string;
+}
 
 export const AdminLoginPage: React.FC = () => {
   const { admin, refreshAdmin, adminTimedOut, clearAdminTimeoutNotice } = useApp();
@@ -15,6 +21,9 @@ export const AdminLoginPage: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [twoFactorChallenge, setTwoFactorChallenge] =
+    useState<PendingTwoFactorChallenge | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
   const [error, setError] = useState('');
   const [timeoutNotice, setTimeoutNotice] = useState('');
   const [loading, setLoading] = useState(false);
@@ -48,12 +57,43 @@ export const AdminLoginPage: React.FC = () => {
           method: 'POST',
           body: JSON.stringify({ name, email, password }),
         });
-      } else {
-        await apiRequest('/api/admin/login', {
-          method: 'POST',
-          body: JSON.stringify({ email, password }),
-        });
+        await refreshAdmin();
+        navigate('/admin');
+        return;
       }
+
+      if (twoFactorChallenge) {
+        await apiRequest('/api/admin/login/verify-2fa', {
+          method: 'POST',
+          body: JSON.stringify({
+            challengeToken: twoFactorChallenge.challengeToken,
+            code: twoFactorCode.trim(),
+          }),
+        });
+        await refreshAdmin();
+        navigate('/admin');
+        return;
+      }
+
+      const res = await apiRequest<{
+        requires2FA?: boolean;
+        challengeToken?: string;
+        admin?: { name: string; email: string };
+      }>('/api/admin/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+
+      if (res.requires2FA && res.challengeToken) {
+        setTwoFactorChallenge({
+          challengeToken: res.challengeToken,
+          email: res.admin?.email || email,
+          name: res.admin?.name || 'Administrator',
+        });
+        setTwoFactorCode('');
+        return;
+      }
+
       await refreshAdmin();
       navigate('/admin');
     } catch (err) {
@@ -81,9 +121,17 @@ export const AdminLoginPage: React.FC = () => {
             className="h-9 w-auto object-contain"
           />
           <div className="flex items-center gap-2.5 text-[#650624]">
-            <Shield className="w-5 h-5" />
+            {twoFactorChallenge ? (
+              <KeyRound className="w-5 h-5" />
+            ) : (
+              <Shield className="w-5 h-5" />
+            )}
             <h1 className="font-display text-3xl font-bold">
-              {needsSetup ? 'First-Time Admin Setup' : 'Administrator Login'}
+              {needsSetup
+                ? 'First-Time Admin Setup'
+                : twoFactorChallenge
+                ? 'Two-Factor Verification'
+                : 'Administrator Login'}
             </h1>
           </div>
         </div>
@@ -91,6 +139,8 @@ export const AdminLoginPage: React.FC = () => {
         <p className="text-xs text-neutral-600 leading-relaxed">
           {needsSetup
             ? 'No administrator account exists yet. Create the primary super-admin account now using a strong password (minimum 10 characters). This setup locks permanently once completed.'
+            : twoFactorChallenge
+            ? `Enter the 6-digit verification code from your Authenticator app for ${twoFactorChallenge.email} (or use an 8-character single-use recovery code).`
             : 'Restricted governance portal for authorized CreateBio administrators.'}
         </p>
 
@@ -108,6 +158,49 @@ export const AdminLoginPage: React.FC = () => {
 
         {needsSetup === null ? (
           <p className="text-sm text-neutral-500">Checking administrator status...</p>
+        ) : twoFactorChallenge ? (
+          <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+            <label className="block space-y-1">
+              <span className="font-medium text-neutral-800">
+                Authenticator Code or Recovery Code
+              </span>
+              <input
+                type="text"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(e.target.value)}
+                placeholder="123456 or XXXX-XXXX"
+                className="w-full rounded-lg border border-[#EAE0E2] px-3.5 py-2.5 font-mono text-base tracking-widest text-center uppercase focus:border-[#A30D3B] focus:outline-none"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={loading || !twoFactorCode.trim()}
+              className="w-full py-2.5 rounded-lg bg-[#650624] hover:bg-[#A30D3B] text-white font-semibold transition-colors disabled:opacity-50"
+            >
+              {loading ? 'Verifying...' : 'Verify & Enter Admin Console'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setTwoFactorChallenge(null);
+                setTwoFactorCode('');
+                setError('');
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-[#EAE0E2] text-xs font-medium text-neutral-700 hover:bg-[#FCF9F7]"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Password Login
+            </button>
+
+            <p className="flex items-center justify-center gap-1.5 pt-2 border-t border-[#EAE0E2] text-[11px] text-neutral-500">
+              <Clock className="w-3.5 h-3.5 text-[#650624]" />
+              Challenge expires in 5 minutes · Admin session timeout is 10 minutes.
+            </p>
+          </form>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4 text-sm">
             {needsSetup && (
@@ -157,7 +250,7 @@ export const AdminLoginPage: React.FC = () => {
                 ? 'Authenticating...'
                 : needsSetup
                 ? 'Create Super Admin & Enter Console'
-                : 'Sign In to Admin Console'}
+                : 'Continue to Sign In'}
             </button>
             <p className="flex items-center justify-center gap-1.5 pt-2 border-t border-[#EAE0E2] text-[11px] text-neutral-500">
               <Clock className="w-3.5 h-3.5 text-[#650624]" />

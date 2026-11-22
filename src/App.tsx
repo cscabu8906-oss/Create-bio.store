@@ -117,7 +117,7 @@ const SessionGuard: React.FC = () => {
             <Clock className="w-3.5 h-3.5 text-amber-700" />
             Admin session will automatically log out in{' '}
             <strong className="font-mono tabular-nums">
-              {formatSessionCountdown(adminSecondsLeft)}
+              {formatSessionCountdown(adminSecondsLeft, 10)}
             </strong>{' '}
             due to inactivity.
           </span>
@@ -150,7 +150,7 @@ const SessionGuard: React.FC = () => {
             onClick={() => keepUserSessionAlive()}
             className="px-3 py-1 rounded-md bg-[#A30D3B] text-white font-semibold hover:bg-[#650624]"
           >
-            Stay Signed In (Reset 10m)
+            Stay Signed In (Reset 20m)
           </button>
         </div>
       </div>
@@ -162,7 +162,7 @@ const SessionGuard: React.FC = () => {
       <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
         <span className="inline-flex items-center gap-2 font-medium">
           <Clock className="w-3.5 h-3.5" />
-          You were automatically logged out after 10 minutes of inactivity.
+          You were automatically logged out after 20 minutes of inactivity.
         </span>
         <div className="flex items-center gap-2">
           <Link

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
   AlertTriangle,
   BarChart3,
@@ -15,10 +16,12 @@ import {
   Lock,
   LogOut,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   ShieldCheck,
   ShieldOff,
+  Smartphone,
   Trash2,
   UserPlus,
   X,
@@ -177,6 +180,7 @@ type AdminTab =
   | 'settings'
   | 'google'
   | 'backups'
+  | 'security'
   | 'users'
   | 'templates'
   | 'payments'
@@ -189,6 +193,7 @@ export const AdminDashboardPage: React.FC = () => {
     admin,
     authLoading,
     logoutAdmin,
+    refreshAdmin,
     refreshConfig,
     adminSecondsLeft,
     keepAdminSessionAlive,
@@ -240,6 +245,37 @@ export const AdminDashboardPage: React.FC = () => {
   const [deleteTargetUser, setDeleteTargetUser] = useState<AdminUserRow | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
+  // Admin Two-Factor Authentication (TOTP) state
+  const [twoFactorStatus, setTwoFactorStatus] = useState<{
+    enabled: boolean;
+    recoveryCodesRemaining: number;
+  } | null>(null);
+  const [setupData, setSetupData] = useState<{
+    setupToken: string;
+    manualKey: string;
+    otpauthUri: string;
+    qrDataUrl: string;
+  } | null>(null);
+  const [setupCode, setSetupCode] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [twoFactorBusy, setTwoFactorBusy] = useState(false);
+  const [freshRecoveryCodes, setFreshRecoveryCodes] = useState<string[] | null>(null);
+  const [regenCode, setRegenCode] = useState('');
+  const [disableCode, setDisableCode] = useState('');
+  const [disablePassword, setDisablePassword] = useState('');
+
+  const loadTwoFactorStatus = useCallback(async () => {
+    try {
+      const sRes = await apiRequest<{
+        enabled: boolean;
+        recoveryCodesRemaining: number;
+      }>('/api/admin/2fa/status');
+      setTwoFactorStatus(sRes);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
   const loadBackups = useCallback(async () => {
     try {
       const bRes = await apiRequest<AdminBackupOverview>('/api/admin/backups');
@@ -254,13 +290,14 @@ export const AdminDashboardPage: React.FC = () => {
       const [res] = await Promise.all([
         apiRequest<AdminDashboardData>('/api/admin/dashboard'),
         loadBackups(),
+        loadTwoFactorStatus(),
       ]);
       setData(res);
       setSettingsDraft(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load admin console.');
     }
-  }, [loadBackups]);
+  }, [loadBackups, loadTwoFactorStatus]);
 
   useEffect(() => {
     if (!authLoading && !admin) {
@@ -568,7 +605,7 @@ export const AdminDashboardPage: React.FC = () => {
               }`}
             >
               <Clock className="w-3.5 h-3.5 text-[#650624]" />
-              Auto-logout: {formatSessionCountdown(adminSecondsLeft)}
+              Auto-logout: {formatSessionCountdown(adminSecondsLeft, 10)}
             </button>
           )}
           <button
@@ -666,6 +703,7 @@ export const AdminDashboardPage: React.FC = () => {
             ['settings', 'Pricing, AI & Site Settings'],
             ['google', 'Google Console & Analytics'],
             ['backups', 'Backups & Storage'],
+            ['security', 'Security & 2FA'],
             ['users', 'Users'],
             ['templates', 'Templates'],
             ['payments', 'Payments & Refunds'],
@@ -2525,6 +2563,404 @@ export const AdminDashboardPage: React.FC = () => {
                 </code>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {data && tab === 'security' && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-[#EAE0E2] bg-white p-6 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#EAE0E2] pb-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-lg bg-[#A30D3B]/10 text-[#650624]">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#650624]">
+                    Admin Two-Factor Authentication (2FA)
+                  </h2>
+                  <p className="text-xs text-neutral-600 mt-0.5">
+                    Require a 6-digit verification code from Google Authenticator, Authy, or
+                    Microsoft Authenticator every time {admin.email} signs in.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border ${
+                  twoFactorStatus?.enabled
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                {twoFactorStatus?.enabled ? (
+                  <>
+                    <ShieldCheck className="w-3.5 h-3.5" /> 2FA Active (
+                    {twoFactorStatus.recoveryCodesRemaining} recovery codes left)
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5" /> Not Enabled
+                  </>
+                )}
+              </span>
+            </div>
+
+            {freshRecoveryCodes && freshRecoveryCodes.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-5 space-y-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold text-amber-950">
+                      Save Your Single-Use Recovery Codes
+                    </h3>
+                    <p className="text-xs text-amber-900">
+                      Store these 8 codes safely offline. Each code works once if you lose access
+                      to your Authenticator app, and will not be shown again.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(freshRecoveryCodes.join('\n'));
+                        setCopiedField('recovery');
+                        window.setTimeout(() => setCopiedField(''), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-medium text-amber-950 hover:bg-amber-100"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {copiedField === 'recovery' ? 'Copied' : 'Copy All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const txt = [
+                          `CreateBio Admin Recovery Codes (${admin.email})`,
+                          `Generated: ${new Date().toISOString()}`,
+                          '',
+                          ...freshRecoveryCodes,
+                        ].join('\n');
+                        const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'createbio-admin-recovery-codes.txt';
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-medium hover:bg-amber-800"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download .txt
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  {freshRecoveryCodes.map((code) => (
+                    <code
+                      key={code}
+                      className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-center font-mono text-xs font-semibold text-neutral-900"
+                    >
+                      {code}
+                    </code>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!twoFactorStatus?.enabled ? (
+              !setupData ? (
+                <div className="space-y-4">
+                  <p className="text-xs text-neutral-700 leading-relaxed max-w-2xl">
+                    Enabling 2FA adds a second layer of protection so a stolen password alone cannot
+                    access user records, backups, or payment settings. QR codes are generated
+                    privately in your browser—your secret key is never sent to external servers.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={twoFactorBusy}
+                    onClick={async () => {
+                      setError('');
+                      setNotice('');
+                      setFreshRecoveryCodes(null);
+                      setTwoFactorBusy(true);
+                      try {
+                        const res = await apiRequest<{
+                          setupToken: string;
+                          secret: string;
+                          otpauthUri: string;
+                        }>('/api/admin/2fa/setup', { method: 'POST' });
+                        const qrDataUrl = await QRCode.toDataURL(res.otpauthUri, {
+                          width: 220,
+                          margin: 2,
+                        });
+                        setSetupData({
+                          setupToken: res.setupToken,
+                          manualKey: res.secret,
+                          otpauthUri: res.otpauthUri,
+                          qrDataUrl,
+                        });
+                        setSetupCode('');
+                        setSetupPassword('');
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Unable to start 2FA setup.');
+                      } finally {
+                        setTwoFactorBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-sm font-semibold disabled:opacity-60"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    {twoFactorBusy ? 'Preparing Setup...' : 'Begin Authenticator 2FA Setup'}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                  <div className="rounded-xl border border-[#EAE0E2] bg-[#FCF9F7] p-5 space-y-4">
+                    <p className="text-xs font-semibold text-[#650624] uppercase tracking-wider">
+                      Step 1 · Scan QR Code in Authenticator App
+                    </p>
+                    <div className="inline-block rounded-xl border border-[#EAE0E2] bg-white p-3">
+                      <img
+                        src={setupData.qrDataUrl}
+                        alt="Authenticator App QR Code"
+                        width={220}
+                        height={220}
+                        className="w-[200px] h-[200px]"
+                      />
+                    </div>
+                    <div className="space-y-1.5 text-xs">
+                      <p className="font-medium text-neutral-700">
+                        Or enter this setup key manually:
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <code className="flex-1 rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-xs break-all select-all">
+                          {setupData.manualKey}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(setupData.manualKey);
+                            setCopiedField('totpKey');
+                            window.setTimeout(() => setCopiedField(''), 2000);
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-[#EAE0E2] bg-white text-xs font-medium hover:bg-neutral-50"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          {copiedField === 'totpKey' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setError('');
+                      setNotice('');
+                      setTwoFactorBusy(true);
+                      try {
+                        const res = await apiRequest<{
+                          ok: boolean;
+                          recoveryCodes: string[];
+                        }>('/api/admin/2fa/enable', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            setupToken: setupData.setupToken,
+                            code: setupCode.trim(),
+                            currentPassword: setupPassword,
+                          }),
+                        });
+                        setSetupData(null);
+                        setSetupCode('');
+                        setSetupPassword('');
+                        setFreshRecoveryCodes(res.recoveryCodes);
+                        setNotice(
+                          'Admin Two-Factor Authentication (2FA) is now active. Save your recovery codes above.'
+                        );
+                        await Promise.all([loadTwoFactorStatus(), refreshAdmin()]);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Failed to enable 2FA.');
+                      } finally {
+                        setTwoFactorBusy(false);
+                      }
+                    }}
+                    className="rounded-xl border border-[#EAE0E2] bg-white p-5 space-y-4 text-sm"
+                  >
+                    <p className="text-xs font-semibold text-[#650624] uppercase tracking-wider">
+                      Step 2 · Confirm Password &amp; 6-Digit Code
+                    </p>
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-neutral-800">
+                        Current Admin Password
+                      </span>
+                      <input
+                        type="password"
+                        required
+                        value={setupPassword}
+                        onChange={(e) => setSetupPassword(e.target.value)}
+                        className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-neutral-800">
+                        6-Digit Code from Authenticator App
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        inputMode="numeric"
+                        maxLength={8}
+                        value={setupCode}
+                        onChange={(e) => setSetupCode(e.target.value)}
+                        placeholder="000000"
+                        className="w-full rounded-lg border border-[#EAE0E2] px-3 py-2 font-mono text-base tracking-widest text-center"
+                      />
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <button
+                        type="submit"
+                        disabled={twoFactorBusy}
+                        className="px-5 py-2.5 rounded-lg bg-[#650624] hover:bg-[#A30D3B] text-white text-xs font-semibold disabled:opacity-60"
+                      >
+                        {twoFactorBusy ? 'Verifying...' : 'Verify & Activate 2FA'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSetupData(null);
+                          setSetupCode('');
+                          setSetupPassword('');
+                        }}
+                        className="px-4 py-2.5 rounded-lg border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setError('');
+                    setNotice('');
+                    setTwoFactorBusy(true);
+                    try {
+                      const res = await apiRequest<{ ok: boolean; recoveryCodes: string[] }>(
+                        '/api/admin/2fa/regenerate-recovery-codes',
+                        {
+                          method: 'POST',
+                          body: JSON.stringify({ code: regenCode.trim() }),
+                        }
+                      );
+                      setFreshRecoveryCodes(res.recoveryCodes);
+                      setRegenCode('');
+                      setNotice('Generated 8 fresh single-use recovery codes (old codes invalidated).');
+                      await loadTwoFactorStatus();
+                    } catch (err) {
+                      setError(
+                        err instanceof Error ? err.message : 'Unable to regenerate recovery codes.'
+                      );
+                    } finally {
+                      setTwoFactorBusy(false);
+                    }
+                  }}
+                  className="rounded-xl border border-[#EAE0E2] bg-[#FCF9F7] p-5 space-y-3 text-sm"
+                >
+                  <h3 className="font-semibold text-[#650624]">Regenerate Recovery Codes</h3>
+                  <p className="text-xs text-neutral-600">
+                    Replaces all remaining backup recovery codes with 8 new ones. Requires a live
+                    6-digit code from your Authenticator app.
+                  </p>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium">6-Digit Authenticator Code</span>
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      value={regenCode}
+                      onChange={(e) => setRegenCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-sm"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={twoFactorBusy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#A30D3B] hover:bg-[#650624] text-white text-xs font-semibold disabled:opacity-60"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Generate New Recovery Codes
+                  </button>
+                </form>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setError('');
+                    setNotice('');
+                    setTwoFactorBusy(true);
+                    try {
+                      await apiRequest('/api/admin/2fa/disable', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          currentPassword: disablePassword,
+                          code: disableCode.trim(),
+                        }),
+                      });
+                      setDisableCode('');
+                      setDisablePassword('');
+                      setFreshRecoveryCodes(null);
+                      setNotice('Two-Factor Authentication has been disabled for your account.');
+                      await Promise.all([loadTwoFactorStatus(), refreshAdmin()]);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Unable to disable 2FA.');
+                    } finally {
+                      setTwoFactorBusy(false);
+                    }
+                  }}
+                  className="rounded-xl border border-red-200 bg-red-50/40 p-5 space-y-3 text-sm"
+                >
+                  <h3 className="font-semibold text-red-900">Disable Two-Factor Authentication</h3>
+                  <p className="text-xs text-red-800">
+                    Confirm your admin password and a live Authenticator (or recovery) code to
+                    remove 2FA protection.
+                  </p>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium text-neutral-800">
+                      Current Admin Password
+                    </span>
+                    <input
+                      type="password"
+                      required
+                      value={disablePassword}
+                      onChange={(e) => setDisablePassword(e.target.value)}
+                      className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium text-neutral-800">
+                      Authenticator or Recovery Code
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={disableCode}
+                      onChange={(e) => setDisableCode(e.target.value)}
+                      placeholder="123456 or XXXX-XXXX"
+                      className="w-full rounded-lg border border-[#EAE0E2] bg-white px-3 py-2 font-mono text-sm"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={twoFactorBusy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-semibold disabled:opacity-60"
+                  >
+                    <ShieldOff className="w-3.5 h-3.5" /> Disable 2FA
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       )}

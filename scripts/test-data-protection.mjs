@@ -44,6 +44,35 @@ const SAMPLE_PDF = Buffer.from(
 );
 const EXPECTED_PDF_SHA256 = crypto.createHash('sha256').update(SAMPLE_PDF).digest('hex');
 
+function computeTotpCode(secretBase32, timestampMs = Date.now()) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = String(secretBase32).toUpperCase().replace(/[\s=-]+/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of clean) {
+    const idx = alphabet.indexOf(ch);
+    if (idx === -1) throw new Error('Invalid base32 char');
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  const counter = Math.floor(timestampMs / 1000 / 30);
+  const counterBuf = Buffer.alloc(8);
+  counterBuf.writeBigUInt64BE(BigInt(counter), 0);
+  const hmac = crypto.createHmac('sha1', Buffer.from(bytes)).update(counterBuf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1000000).padStart(6, '0');
+}
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -244,6 +273,11 @@ async function main() {
       consentGiven: true,
     });
     assert.equal(reg.status, 201, `User registration failed: ${JSON.stringify(reg.json)}`);
+    assert.equal(reg.json.sessionTimeoutSeconds, 1200, 'User session timeout must be 20 minutes (1200s)');
+
+    const userMe = await userClient.request('GET', '/api/auth/me');
+    assert.equal(userMe.status, 200);
+    assert.equal(userMe.json.sessionTimeoutSeconds, 1200, '/api/auth/me must confirm 20-minute timeout');
 
     const uploadRes = await userClient.request('POST', '/api/files/upload', {
       originalName: 'portrait-test.png',
@@ -306,6 +340,28 @@ async function main() {
       password: adminPass,
     });
     assert.equal(bootRes.status, 201, `Admin bootstrap failed: ${JSON.stringify(bootRes.json)}`);
+    assert.equal(bootRes.json.sessionTimeoutSeconds, 600, 'Admin session timeout must stay 10 minutes (600s)');
+
+    // Enable Admin TOTP 2FA before V1->V2 redeploy to confirm 2FA configuration persists cleanly
+    const tfaStatusBefore = await adminClient.request('GET', '/api/admin/2fa/status');
+    assert.equal(tfaStatusBefore.status, 200);
+    assert.equal(tfaStatusBefore.json.enabled, false);
+
+    const tfaSetup = await adminClient.request('POST', '/api/admin/2fa/setup');
+    assert.equal(tfaSetup.status, 200);
+    assert.ok(tfaSetup.json.secret && tfaSetup.json.setupToken && tfaSetup.json.otpauthUri);
+
+    const tfaCodeV1 = computeTotpCode(tfaSetup.json.secret);
+    const tfaEnable = await adminClient.request('POST', '/api/admin/2fa/enable', {
+      setupToken: tfaSetup.json.setupToken,
+      code: tfaCodeV1,
+      currentPassword: adminPass,
+    });
+    assert.equal(tfaEnable.status, 200, `Admin 2FA enable failed: ${JSON.stringify(tfaEnable.json)}`);
+    assert.equal(tfaEnable.json.enabled, true);
+    assert.equal(tfaEnable.json.recoveryCodes.length, 8);
+    const adminTotpSecret = tfaSetup.json.secret;
+    const recoveryCodes = tfaEnable.json.recoveryCodes;
 
     const runBkpRes = await adminClient.request('POST', '/api/admin/backups/run', {
       backupType: 'full',
@@ -327,7 +383,7 @@ async function main() {
     assert.equal(integrityV1.status, 200);
     assert.equal(integrityV1.json.status, 'ok');
     assert.deepEqual(integrityV1.json.counts, { users: 1, admins: 1, biodatas: 1, files: 2 });
-    console.log('[3/8] Admin bootstrapped, full encrypted backup created & verified.');
+    console.log('[3/8] Admin bootstrapped, 2FA enabled, full encrypted backup created & verified.');
 
     // Step 4: Simulate Hostinger GitHub Deployment Replacement (Destroy V1, Boot Brand-New Clean V2 Checkout)
     await stopServer(procV1);
@@ -380,6 +436,7 @@ async function main() {
       password: userPass,
     });
     assert.equal(loginRes.status, 200, `User login failed after deploy: ${JSON.stringify(loginRes.json)}`);
+    assert.equal(loginRes.json.sessionTimeoutSeconds, 1200, 'Post-deploy user login must use 20-minute timeout (1200s)');
 
     const listBioRes = await postUser.request('GET', '/api/biodatas');
     assert.equal(listBioRes.status, 200);
@@ -400,9 +457,9 @@ async function main() {
     );
     const fetchedPdfSha = crypto.createHash('sha256').update(pdfFetch.buffer).digest('hex');
     assert.equal(fetchedPdfSha, EXPECTED_PDF_SHA256, 'Auto-saved PDF SHA-256 bytes must match exactly');
-    console.log('[5/8] Verified user login, biodata, portrait bytes, and auto-saved PDF survived deployment.');
+    console.log('[5/8] Verified user login (20m), biodata, portrait bytes, and auto-saved PDF survived deployment.');
 
-    // Step 6: Verify Admin Login, Admin Status (needsSetup: false), Counts & Deployment History
+    // Step 6: Verify Admin 2FA Login Challenge + Recovery Code + Counts & Deployment History
     const statusV2 = await postUser.request('GET', '/api/admin/status');
     assert.equal(statusV2.json.needsSetup, false, 'Admin setup flag MUST remain false after redeploy');
 
@@ -413,6 +470,28 @@ async function main() {
       password: adminPass,
     });
     assert.equal(adminLoginRes.status, 200, `Admin login failed after deploy: ${JSON.stringify(adminLoginRes.json)}`);
+    assert.equal(adminLoginRes.json.requires2FA, true, 'Admin 2FA requirement MUST survive redeploy');
+    assert.ok(adminLoginRes.json.challengeToken, 'Must issue 2FA challenge token');
+
+    // Before completing 2FA, /api/admin/backups MUST reject with 401
+    const unauthedAdminCheck = await postAdmin.request('GET', '/api/admin/backups');
+    assert.equal(unauthedAdminCheck.status, 401, 'Admin console must remain locked until 2FA code is verified');
+
+    // Wrong 2FA code must fail
+    const bad2fa = await postAdmin.request('POST', '/api/admin/login/verify-2fa', {
+      challengeToken: adminLoginRes.json.challengeToken,
+      code: '000000',
+    });
+    assert.equal(bad2fa.status, 401, 'Wrong 2FA code must be rejected');
+
+    // Valid TOTP code must succeed
+    const good2fa = await postAdmin.request('POST', '/api/admin/login/verify-2fa', {
+      challengeToken: adminLoginRes.json.challengeToken,
+      code: computeTotpCode(adminTotpSecret),
+    });
+    assert.equal(good2fa.status, 200, `Valid 2FA verification failed: ${JSON.stringify(good2fa.json)}`);
+    assert.equal(good2fa.json.sessionTimeoutSeconds, 600, 'Admin timeout must stay 10 minutes (600s)');
+    assert.equal(good2fa.json.admin.twoFactorEnabled, true);
 
     const overviewRes = await postAdmin.request('GET', '/api/admin/backups');
     assert.equal(overviewRes.status, 200);
@@ -421,7 +500,30 @@ async function main() {
     assert.equal(overviewRes.json.summary.totalBiodatas, 1);
     assert.equal(overviewRes.json.summary.totalFiles, 2);
     assert.equal(overviewRes.json.deployments.length >= 2, true, 'Both v1 and v2 boots logged in deployment_logs');
-    console.log('[6/8] Verified admin credentials, dashboard telemetry, and deployment_logs history.');
+
+    // Test single-use recovery code login + consumption
+    const recoveryClient = new CookieClient(v2BaseUrl);
+    await recoveryClient.ensureCsrf();
+    const recLogin1 = await recoveryClient.request('POST', '/api/admin/login', {
+      email: adminEmail,
+      password: adminPass,
+    });
+    const recVerify1 = await recoveryClient.request('POST', '/api/admin/login/verify-2fa', {
+      challengeToken: recLogin1.json.challengeToken,
+      code: recoveryCodes[0],
+    });
+    assert.equal(recVerify1.status, 200, 'Single-use recovery code login must succeed');
+    assert.equal(recVerify1.json.usedRecoveryCode, true);
+
+    const recStatusAfter = await recoveryClient.request('GET', '/api/admin/2fa/status');
+    assert.equal(recStatusAfter.json.recoveryCodesRemaining, 7, 'Used recovery code must be consumed');
+
+    const recReuse = await recoveryClient.request('POST', '/api/admin/login/verify-2fa', {
+      challengeToken: recLogin1.json.challengeToken,
+      code: recoveryCodes[0],
+    });
+    assert.equal(recReuse.status, 401, 'Reusing consumed recovery code must be rejected');
+    console.log('[6/8] Verified admin credentials, 2FA TOTP & recovery codes, telemetry, and deployment_logs.');
 
     // Step 7: Run Post-Deploy Verification Script against V2
     execFileSync(process.execPath, [path.join(repoRoot, 'scripts/post-deploy-verify.mjs'), '--url', v2BaseUrl], {

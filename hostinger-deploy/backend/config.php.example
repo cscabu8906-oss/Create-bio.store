@@ -36,8 +36,9 @@ return [
     'razorpay_key_id' => 'rzp_test_REPLACE_ME',
     'razorpay_key_secret' => 'REPLACE_WITH_RAZORPAY_SECRET',
 
-    // Session & CSRF Security (10-minute automatic inactivity timeout = 600s)
+    // Session & CSRF Security (20m user = 1200s, 10m admin = 600s)
     'session_name' => 'cb_session',
     'admin_session_name' => 'cb_admin_session',
-    'session_timeout_seconds' => 600,
+    'user_session_timeout_seconds' => 1200,
+    'admin_session_timeout_seconds' => 600,
 ];

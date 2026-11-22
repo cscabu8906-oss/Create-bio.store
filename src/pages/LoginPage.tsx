@@ -23,7 +23,7 @@ export const LoginPage: React.FC = () => {
   useEffect(() => {
     if (timedOutParam || userTimedOut) {
       setInfo(
-        'Your session automatically logged out after 10 minutes of inactivity. Please sign in again.'
+        'Your session automatically logged out after 20 minutes of inactivity. Please sign in again.'
       );
     }
   }, [timedOutParam, userTimedOut]);
@@ -257,7 +257,7 @@ export const LoginPage: React.FC = () => {
         <div className="pt-2 border-t border-[#EAE0E2] space-y-2 text-center text-xs text-neutral-600">
           <p className="inline-flex items-center justify-center gap-1.5 text-[11px] text-neutral-500">
             <Clock className="w-3.5 h-3.5 text-[#A30D3B]" />
-            Security: sessions automatically log out after 10 minutes of inactivity.
+            Security: sessions automatically log out after 20 minutes of inactivity.
           </p>
           <p>
             New to CreateBio?{' '}

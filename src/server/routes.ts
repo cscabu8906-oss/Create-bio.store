@@ -31,6 +31,14 @@ import {
   resolveUploadPathSafely,
   saveValidatedUserUpload,
 } from './storage';
+import {
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  parseRecoveryHashes,
+  verifyAndConsumeRecoveryCode,
+  verifyTotpCode,
+} from './totp';
 import type { AiLanguage, AiStyleTone, AiTaskType, BiodataContent } from '../types/biodata';
 
 const router = express.Router();
@@ -38,8 +46,10 @@ const router = express.Router();
 const SESSION_COOKIE = 'cb_session';
 const ADMIN_COOKIE = 'cb_admin_session';
 const CSRF_COOKIE = 'cb_csrf';
-const SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
-const SESSION_TIMEOUT_SECONDS = 10 * 60;
+const USER_SESSION_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes
+const USER_SESSION_TIMEOUT_SECONDS = 20 * 60;
+const ADMIN_SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const ADMIN_SESSION_TIMEOUT_SECONDS = 10 * 60;
 const CSRF_COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const asyncHandler =
@@ -115,7 +125,7 @@ function isRequestHttps(req: Request): boolean {
   return req.secure || proto.includes('https') || (process.env.APP_URL || '').startsWith('https://');
 }
 
-function getCookieOptions(req: Request, httpOnly: boolean, maxAgeMs = SESSION_TIMEOUT_MS) {
+function getCookieOptions(req: Request, httpOnly: boolean, maxAgeMs = USER_SESSION_TIMEOUT_MS) {
   const isHttps = isRequestHttps(req);
   return {
     httpOnly,
@@ -124,6 +134,41 @@ function getCookieOptions(req: Request, httpOnly: boolean, maxAgeMs = SESSION_TI
     path: '/',
     maxAge: maxAgeMs,
   };
+}
+
+async function createSignedTimedPayload(payload: Record<string, unknown>, ttlMs: number): Promise<string> {
+  const secret = await getCsrfSecret();
+  const body = {
+    ...payload,
+    nonce: crypto.randomBytes(12).toString('hex'),
+    exp: Date.now() + ttlMs,
+  };
+  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('hex');
+  return `${encoded}.${sig}`;
+}
+
+async function verifySignedTimedPayload<T extends { exp: number }>(token: string): Promise<T | null> {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const secret = await getCsrfSecret();
+  const expected = crypto.createHmac('sha256', secret).update(encoded).digest('hex');
+  if (sig.length !== expected.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as T;
+    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 async function getOrCreateCsrfToken(req: Request, res: Response): Promise<string> {
@@ -179,6 +224,7 @@ interface AuthedRequest extends Request {
     name: string;
     email: string;
     role: string;
+    twoFactorEnabled: boolean;
   };
   adminSessionId?: string;
   adminSessionExpiresAt?: string;
@@ -193,9 +239,10 @@ async function createSession(
   const nowIso = new Date().toISOString();
   await dbRun('DELETE FROM sessions WHERE expires_at <= ?', [nowIso]);
 
+  const timeoutMs = subjectType === 'admin' ? ADMIN_SESSION_TIMEOUT_MS : USER_SESSION_TIMEOUT_MS;
   const sessionId = crypto.randomBytes(32).toString('hex');
   const csrfToken = await createSignedCsrfToken();
-  const expiresAt = new Date(Date.now() + SESSION_TIMEOUT_MS).toISOString();
+  const expiresAt = new Date(Date.now() + timeoutMs).toISOString();
 
   await dbRun(
     'INSERT INTO sessions (id, subject_id, subject_type, csrf_token, expires_at) VALUES (?, ?, ?, ?, ?)',
@@ -203,7 +250,7 @@ async function createSession(
   );
 
   const cookieName = subjectType === 'admin' ? ADMIN_COOKIE : SESSION_COOKIE;
-  res.cookie(cookieName, sessionId, getCookieOptions(req, true, SESSION_TIMEOUT_MS));
+  res.cookie(cookieName, sessionId, getCookieOptions(req, true, timeoutMs));
   res.cookie(CSRF_COOKIE, csrfToken, getCookieOptions(req, false, CSRF_COOKIE_MAX_AGE_MS));
   return expiresAt;
 }
@@ -211,12 +258,14 @@ async function createSession(
 async function refreshSessionExpiry(
   sessionId: string,
   cookieName: string,
+  subjectType: 'user' | 'admin',
   req: Request,
   res: Response
 ): Promise<string> {
-  const expiresAt = new Date(Date.now() + SESSION_TIMEOUT_MS).toISOString();
+  const timeoutMs = subjectType === 'admin' ? ADMIN_SESSION_TIMEOUT_MS : USER_SESSION_TIMEOUT_MS;
+  const expiresAt = new Date(Date.now() + timeoutMs).toISOString();
   await dbRun('UPDATE sessions SET expires_at = ? WHERE id = ?', [expiresAt, sessionId]);
-  res.cookie(cookieName, sessionId, getCookieOptions(req, true, SESSION_TIMEOUT_MS));
+  res.cookie(cookieName, sessionId, getCookieOptions(req, true, timeoutMs));
   return expiresAt;
 }
 
@@ -240,7 +289,7 @@ const attachUser = asyncHandler(async (req: AuthedRequest, res: Response, next: 
         }
       } else {
         await dbRun('DELETE FROM sessions WHERE id = ?', [sid]);
-        const opts = getCookieOptions(req, true, SESSION_TIMEOUT_MS);
+        const opts = getCookieOptions(req, true, USER_SESSION_TIMEOUT_MS);
         res.clearCookie(SESSION_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
         req.userSessionExpired = true;
       }
@@ -253,7 +302,7 @@ function requireUser(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.authUser) {
     if (req.userSessionExpired) {
       return res.status(401).json({
-        error: 'Your session expired after 10 minutes of inactivity. Please sign in again.',
+        error: 'Your session expired after 20 minutes of inactivity. Please sign in again.',
         sessionExpired: true,
       });
     }
@@ -276,21 +325,30 @@ const requireAdmin = asyncHandler(async (req: AuthedRequest, res: Response, next
   }
   if (new Date(sess.expires_at).getTime() <= Date.now()) {
     await dbRun('DELETE FROM sessions WHERE id = ?', [sid]);
-    const opts = getCookieOptions(req, true, SESSION_TIMEOUT_MS);
+    const opts = getCookieOptions(req, true, ADMIN_SESSION_TIMEOUT_MS);
     res.clearCookie(ADMIN_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
     return res.status(401).json({
       error: 'Administrator session expired after 10 minutes of inactivity. Please sign in again.',
       sessionExpired: true,
     });
   }
-  const admin = await dbGet<AuthedRequest['authAdmin']>(
-    'SELECT id, name, email, role FROM admin_users WHERE id = ?',
-    [sess.subject_id]
-  );
+  const admin = await dbGet<{
+    id: number;
+    name: string;
+    email: string;
+    role: string;
+    totp_enabled?: number;
+  }>('SELECT id, name, email, role, totp_enabled FROM admin_users WHERE id = ?', [sess.subject_id]);
   if (!admin) {
     return res.status(403).json({ error: 'Access denied.' });
   }
-  req.authAdmin = admin;
+  req.authAdmin = {
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    role: admin.role,
+    twoFactorEnabled: Boolean(admin.totp_enabled),
+  };
   req.adminSessionId = sid;
   req.adminSessionExpiresAt = sess.expires_at;
   return next();
@@ -447,7 +505,7 @@ router.get(
       return res.json({
         user: null,
         sessionExpiresAt: null,
-        sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+        sessionTimeoutSeconds: USER_SESSION_TIMEOUT_SECONDS,
         sessionExpired: Boolean(req.userSessionExpired),
       });
     }
@@ -468,7 +526,7 @@ router.get(
         created_at: req.authUser.created_at,
       },
       sessionExpiresAt: req.userSessionExpiresAt || null,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: USER_SESSION_TIMEOUT_SECONDS,
       sessionExpired: false,
     });
   })
@@ -482,11 +540,17 @@ router.post(
     if (!req.userSessionId) {
       return res.status(401).json({ error: 'Authentication required.', sessionExpired: true });
     }
-    const expiresAt = await refreshSessionExpiry(req.userSessionId, SESSION_COOKIE, req, res);
+    const expiresAt = await refreshSessionExpiry(
+      req.userSessionId,
+      SESSION_COOKIE,
+      'user',
+      req,
+      res
+    );
     return res.json({
       ok: true,
       sessionExpiresAt: expiresAt,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: USER_SESSION_TIMEOUT_SECONDS,
     });
   })
 );
@@ -538,7 +602,7 @@ router.post(
         created_at: new Date().toISOString(),
       },
       sessionExpiresAt,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: USER_SESSION_TIMEOUT_SECONDS,
     });
   })
 );
@@ -591,7 +655,7 @@ router.post(
         created_at: row.created_at,
       },
       sessionExpiresAt,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: USER_SESSION_TIMEOUT_SECONDS,
     });
   })
 );
@@ -1385,9 +1449,10 @@ router.post(
         name: String(name).trim(),
         email: String(email).trim().toLowerCase(),
         role: 'super_admin',
+        twoFactorEnabled: false,
       },
       sessionExpiresAt,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: ADMIN_SESSION_TIMEOUT_SECONDS,
     });
   })
 );
@@ -1407,9 +1472,12 @@ router.post(
       email: string;
       password_hash: string;
       role: string;
-    }>('SELECT id, name, email, password_hash, role FROM admin_users WHERE email = ?', [
-      String(email).trim().toLowerCase(),
-    ]);
+      totp_secret: string | null;
+      totp_enabled: number;
+    }>(
+      'SELECT id, name, email, password_hash, role, totp_secret, totp_enabled FROM admin_users WHERE email = ?',
+      [String(email).trim().toLowerCase()]
+    );
     if (!admin) {
       return res.status(401).json({ error: 'Invalid administrator credentials.' });
     }
@@ -1417,12 +1485,130 @@ router.post(
     if (!ok) {
       return res.status(401).json({ error: 'Invalid administrator credentials.' });
     }
+
+    if (Boolean(admin.totp_enabled) && admin.totp_secret) {
+      const challengeToken = await createSignedTimedPayload(
+        { kind: 'admin_2fa_challenge', adminId: admin.id },
+        5 * 60 * 1000
+      );
+      await logUserActivity(
+        admin.id,
+        'admin',
+        'admin_2fa_challenge',
+        'Password verified; awaiting 2FA authenticator code',
+        req.ip || ''
+      );
+      return res.json({
+        requires2FA: true,
+        challengeToken,
+        admin: {
+          name: admin.name,
+          email: admin.email,
+        },
+      });
+    }
+
     const sessionExpiresAt = await createSession(admin.id, 'admin', req, res);
     await logUserActivity(admin.id, 'admin', 'admin_login', 'Signed in to admin console', req.ip || '');
     return res.json({
-      admin: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
+      requires2FA: false,
+      admin: {
+        id: admin.id,
+        name: admin.name,
+        email: admin.email,
+        role: admin.role,
+        twoFactorEnabled: false,
+      },
       sessionExpiresAt,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: ADMIN_SESSION_TIMEOUT_SECONDS,
+    });
+  })
+);
+
+router.post(
+  '/admin/login/verify-2fa',
+  rateLimit('admin-2fa', 12, 15 * 60 * 1000),
+  verifyCsrf,
+  asyncHandler(async (req, res) => {
+    const { challengeToken, code } = req.body || {};
+    if (!challengeToken || !code) {
+      return res.status(400).json({ error: 'Verification challenge and 2FA code are required.' });
+    }
+
+    const payload = await verifySignedTimedPayload<{
+      kind: string;
+      adminId: number;
+      exp: number;
+    }>(String(challengeToken));
+    if (!payload || payload.kind !== 'admin_2fa_challenge' || !payload.adminId) {
+      return res.status(401).json({
+        error: '2FA login challenge expired or invalid. Please sign in with your password again.',
+      });
+    }
+
+    const admin = await dbGet<{
+      id: number;
+      name: string;
+      email: string;
+      role: string;
+      totp_secret: string | null;
+      totp_enabled: number;
+      totp_backup_codes: string | null;
+    }>(
+      'SELECT id, name, email, role, totp_secret, totp_enabled, totp_backup_codes FROM admin_users WHERE id = ?',
+      [payload.adminId]
+    );
+    if (!admin || !admin.totp_enabled || !admin.totp_secret) {
+      return res.status(401).json({ error: 'Administrator 2FA configuration not found.' });
+    }
+
+    const rawCode = String(code).trim();
+    let verifiedMethod: 'totp' | 'recovery' | null = null;
+
+    if (verifyTotpCode(admin.totp_secret, rawCode, 1)) {
+      verifiedMethod = 'totp';
+    } else {
+      const recovery = verifyAndConsumeRecoveryCode(admin.totp_backup_codes, rawCode);
+      if (recovery.valid) {
+        verifiedMethod = 'recovery';
+        await dbRun('UPDATE admin_users SET totp_backup_codes = ?, updated_at = ? WHERE id = ?', [
+          recovery.remainingHashesJson,
+          nowSql(),
+          admin.id,
+        ]);
+      }
+    }
+
+    if (!verifiedMethod) {
+      await logUserActivity(
+        admin.id,
+        'admin',
+        'admin_2fa_failed',
+        'Invalid 2FA authenticator or recovery code submitted',
+        req.ip || ''
+      );
+      return res.status(401).json({ error: 'Invalid 2FA authenticator or recovery code.' });
+    }
+
+    const sessionExpiresAt = await createSession(admin.id, 'admin', req, res);
+    await logUserActivity(
+      admin.id,
+      'admin',
+      'admin_login_2fa',
+      `Signed in to admin console with 2FA (${verifiedMethod})`,
+      req.ip || ''
+    );
+    return res.json({
+      admin: {
+        id: admin.id,
+        name: admin.name,
+        email: admin.email,
+        role: admin.role,
+        twoFactorEnabled: true,
+      },
+      usedRecoveryCode: verifiedMethod === 'recovery',
+      sessionExpiresAt,
+      sessionTimeoutSeconds: ADMIN_SESSION_TIMEOUT_SECONDS,
     });
   })
 );
@@ -1435,7 +1621,7 @@ router.post(
     if (sid) {
       await dbRun('DELETE FROM sessions WHERE id = ?', [sid]);
     }
-    const opts = getCookieOptions(req, true);
+    const opts = getCookieOptions(req, true, ADMIN_SESSION_TIMEOUT_MS);
     res.clearCookie(ADMIN_COOKIE, { path: '/', sameSite: opts.sameSite, secure: opts.secure });
     res.json({ ok: true });
   })
@@ -1445,7 +1631,7 @@ router.get('/admin/me', requireAdmin, (req: AuthedRequest, res) => {
   res.json({
     admin: req.authAdmin,
     sessionExpiresAt: req.adminSessionExpiresAt || null,
-    sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+    sessionTimeoutSeconds: ADMIN_SESSION_TIMEOUT_SECONDS,
   });
 });
 
@@ -1457,12 +1643,209 @@ router.post(
     if (!req.adminSessionId) {
       return res.status(401).json({ error: 'Administrator session expired.', sessionExpired: true });
     }
-    const expiresAt = await refreshSessionExpiry(req.adminSessionId, ADMIN_COOKIE, req, res);
+    const expiresAt = await refreshSessionExpiry(
+      req.adminSessionId,
+      ADMIN_COOKIE,
+      'admin',
+      req,
+      res
+    );
     return res.json({
       ok: true,
       sessionExpiresAt: expiresAt,
-      sessionTimeoutSeconds: SESSION_TIMEOUT_SECONDS,
+      sessionTimeoutSeconds: ADMIN_SESSION_TIMEOUT_SECONDS,
     });
+  })
+);
+
+// Admin Two-Factor Authentication (RFC 6238 TOTP) Setup & Management
+router.get(
+  '/admin/2fa/status',
+  requireAdmin,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const row = await dbGet<{ totp_enabled: number; totp_backup_codes: string | null }>(
+      'SELECT totp_enabled, totp_backup_codes FROM admin_users WHERE id = ?',
+      [req.authAdmin!.id]
+    );
+    const recoveryRemaining = parseRecoveryHashes(row?.totp_backup_codes).length;
+    res.json({
+      enabled: Boolean(row?.totp_enabled),
+      recoveryCodesRemaining: recoveryRemaining,
+    });
+  })
+);
+
+router.post(
+  '/admin/2fa/setup',
+  verifyCsrf,
+  requireAdmin,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const secret = generateTotpSecret(20);
+    const issuer = 'CreateBio Admin';
+    const otpauthUri = buildOtpAuthUri(req.authAdmin!.email, secret, issuer);
+    const setupToken = await createSignedTimedPayload(
+      { kind: 'admin_2fa_setup', adminId: req.authAdmin!.id, secret },
+      15 * 60 * 1000
+    );
+    res.json({
+      secret,
+      otpauthUri,
+      setupToken,
+      issuer,
+    });
+  })
+);
+
+router.post(
+  '/admin/2fa/enable',
+  rateLimit('admin-2fa', 12, 15 * 60 * 1000),
+  verifyCsrf,
+  requireAdmin,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { setupToken, code, currentPassword } = req.body || {};
+    if (!setupToken || !code || !currentPassword) {
+      return res.status(400).json({
+        error: 'Current admin password, setup token, and 6-digit authenticator code are required.',
+      });
+    }
+
+    const adminRow = await dbGet<{ id: number; password_hash: string }>(
+      'SELECT id, password_hash FROM admin_users WHERE id = ?',
+      [req.authAdmin!.id]
+    );
+    if (!adminRow || !(await bcrypt.compare(String(currentPassword), adminRow.password_hash))) {
+      return res.status(401).json({ error: 'Current administrator password is incorrect.' });
+    }
+
+    const setupPayload = await verifySignedTimedPayload<{
+      kind: string;
+      adminId: number;
+      secret: string;
+      exp: number;
+    }>(String(setupToken));
+    if (
+      !setupPayload ||
+      setupPayload.kind !== 'admin_2fa_setup' ||
+      setupPayload.adminId !== req.authAdmin!.id ||
+      !setupPayload.secret
+    ) {
+      return res.status(400).json({
+        error: '2FA setup session expired or invalid. Please click Set Up 2FA again.',
+      });
+    }
+
+    if (!verifyTotpCode(setupPayload.secret, String(code), 1)) {
+      return res.status(400).json({
+        error: 'The 6-digit authenticator code did not match. Verify your device clock and try again.',
+      });
+    }
+
+    const { plaintext, hashes } = generateRecoveryCodes(8);
+    await dbRun(
+      'UPDATE admin_users SET totp_secret = ?, totp_enabled = 1, totp_backup_codes = ?, updated_at = ? WHERE id = ?',
+      [setupPayload.secret, JSON.stringify(hashes), nowSql(), req.authAdmin!.id]
+    );
+    await logUserActivity(
+      req.authAdmin!.id,
+      'admin',
+      'admin_2fa_enabled',
+      'Administrator enabled TOTP 2FA',
+      req.ip || ''
+    );
+    return res.json({
+      ok: true,
+      enabled: true,
+      recoveryCodes: plaintext,
+      recoveryCodesRemaining: plaintext.length,
+    });
+  })
+);
+
+router.post(
+  '/admin/2fa/regenerate-recovery-codes',
+  rateLimit('admin-2fa', 8, 15 * 60 * 1000),
+  verifyCsrf,
+  requireAdmin,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { code } = req.body || {};
+    const adminRow = await dbGet<{ totp_enabled: number; totp_secret: string | null }>(
+      'SELECT totp_enabled, totp_secret FROM admin_users WHERE id = ?',
+      [req.authAdmin!.id]
+    );
+    if (!adminRow?.totp_enabled || !adminRow.totp_secret) {
+      return res.status(400).json({ error: 'Two-factor authentication is not currently enabled.' });
+    }
+    if (!verifyTotpCode(adminRow.totp_secret, String(code || ''), 1)) {
+      return res.status(401).json({ error: 'Valid 6-digit authenticator code required.' });
+    }
+    const { plaintext, hashes } = generateRecoveryCodes(8);
+    await dbRun('UPDATE admin_users SET totp_backup_codes = ?, updated_at = ? WHERE id = ?', [
+      JSON.stringify(hashes),
+      nowSql(),
+      req.authAdmin!.id,
+    ]);
+    await logUserActivity(
+      req.authAdmin!.id,
+      'admin',
+      'admin_2fa_recovery_regenerated',
+      'Regenerated admin 2FA recovery codes',
+      req.ip || ''
+    );
+    return res.json({
+      ok: true,
+      recoveryCodes: plaintext,
+      recoveryCodesRemaining: plaintext.length,
+    });
+  })
+);
+
+router.post(
+  '/admin/2fa/disable',
+  rateLimit('admin-2fa', 8, 15 * 60 * 1000),
+  verifyCsrf,
+  requireAdmin,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { currentPassword, code } = req.body || {};
+    if (!currentPassword || !code) {
+      return res.status(400).json({
+        error: 'Current admin password and 2FA code (or recovery code) are required to disable 2FA.',
+      });
+    }
+    const adminRow = await dbGet<{
+      id: number;
+      password_hash: string;
+      totp_enabled: number;
+      totp_secret: string | null;
+      totp_backup_codes: string | null;
+    }>(
+      'SELECT id, password_hash, totp_enabled, totp_secret, totp_backup_codes FROM admin_users WHERE id = ?',
+      [req.authAdmin!.id]
+    );
+    if (!adminRow || !(await bcrypt.compare(String(currentPassword), adminRow.password_hash))) {
+      return res.status(401).json({ error: 'Current administrator password is incorrect.' });
+    }
+    if (adminRow.totp_enabled && adminRow.totp_secret) {
+      const validTotp = verifyTotpCode(adminRow.totp_secret, String(code), 1);
+      const validRecovery = validTotp
+        ? { valid: true }
+        : verifyAndConsumeRecoveryCode(adminRow.totp_backup_codes, String(code));
+      if (!validTotp && !validRecovery.valid) {
+        return res.status(401).json({ error: 'Invalid 2FA authenticator or recovery code.' });
+      }
+    }
+
+    await dbRun(
+      'UPDATE admin_users SET totp_secret = NULL, totp_enabled = 0, totp_backup_codes = NULL, updated_at = ? WHERE id = ?',
+      [nowSql(), req.authAdmin!.id]
+    );
+    await logUserActivity(
+      req.authAdmin!.id,
+      'admin',
+      'admin_2fa_disabled',
+      'Administrator disabled TOTP 2FA',
+      req.ip || ''
+    );
+    return res.json({ ok: true, enabled: false });
   })
 );
 

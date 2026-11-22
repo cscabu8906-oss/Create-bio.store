@@ -96,7 +96,7 @@ export const MyBiodatasPage: React.FC = () => {
             <button
               type="button"
               onClick={() => keepUserSessionAlive()}
-              title="Click to reset the 10-minute inactivity timer"
+              title="Click to reset the 20-minute inactivity timer"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border text-xs font-medium tabular-nums transition-colors ${
                 userSecondsLeft <= 120
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'

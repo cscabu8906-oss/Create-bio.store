@@ -8,7 +8,8 @@ declare(strict_types=1);
  * - PDO Prepared Statements only (ATTR_EMULATE_PREPARES => false)
  * - Bcrypt password_hash / password_verify
  * - Timing-safe CSRF validation
- * - 10-minute automatic inactivity timeout for both users & admins
+ * - 20-minute automatic inactivity timeout for users & 10-minute for admins
+ * - Admin RFC 6238 TOTP Two-Factor Authentication + recovery codes
  * - Protected file uploads stored OUTSIDE public_html & Git repo with magic-byte validation
  * - Non-destructive MySQL operations & automated daily encrypted backup endpoints
  */
@@ -16,7 +17,8 @@ declare(strict_types=1);
 $config = require dirname(__DIR__) . '/config.php';
 require_once dirname(__DIR__) . '/scripts/hostinger-backup-cron.php';
 
-const SESSION_TIMEOUT_SECONDS = 600; // 10 minutes exact parity with Node backend
+const USER_SESSION_TIMEOUT_SECONDS = 1200; // 20 minutes exact parity with Node backend
+const ADMIN_SESSION_TIMEOUT_SECONDS = 600; // 10 minutes exact parity with Node backend
 const PORTRAIT_MAX_BYTES = 3 * 1024 * 1024;
 const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -99,7 +101,8 @@ function createDbSession(PDO $pdo, int $subjectId, string $subjectType, array $c
 {
     $sid = bin2hex(random_bytes(32));
     $csrf = bin2hex(random_bytes(24));
-    $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + SESSION_TIMEOUT_SECONDS);
+    $ttl = $subjectType === 'admin' ? ADMIN_SESSION_TIMEOUT_SECONDS : USER_SESSION_TIMEOUT_SECONDS;
+    $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + $ttl);
 
     $pdo->prepare('INSERT INTO sessions (id, subject_id, subject_type, csrf_token, expires_at) VALUES (?, ?, ?, ?, ?)')
         ->execute([$sid, $subjectId, $subjectType, $csrf, $expiresAt]);
@@ -108,15 +111,16 @@ function createDbSession(PDO $pdo, int $subjectId, string $subjectType, array $c
         ? ($config['admin_session_name'] ?? 'cb_admin_session')
         : ($config['session_name'] ?? 'cb_session');
 
-    issueCookie($cookieName, $sid, SESSION_TIMEOUT_SECONDS, true, $config);
+    issueCookie($cookieName, $sid, $ttl, true, $config);
     return $expiresAt;
 }
 
-function refreshDbSession(PDO $pdo, string $sid, string $cookieName, array $config): string
+function refreshDbSession(PDO $pdo, string $sid, string $cookieName, array $config, string $subjectType = 'user'): string
 {
-    $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + SESSION_TIMEOUT_SECONDS);
+    $ttl = $subjectType === 'admin' ? ADMIN_SESSION_TIMEOUT_SECONDS : USER_SESSION_TIMEOUT_SECONDS;
+    $expiresAt = gmdate('Y-m-d\TH:i:s\Z', time() + $ttl);
     $pdo->prepare('UPDATE sessions SET expires_at = ? WHERE id = ?')->execute([$expiresAt, $sid]);
-    issueCookie($cookieName, $sid, SESSION_TIMEOUT_SECONDS, true, $config);
+    issueCookie($cookieName, $sid, $ttl, true, $config);
     return $expiresAt;
 }
 
@@ -152,7 +156,7 @@ function requireUser(PDO $pdo, array $config): array
         jsonOut(401, ['error' => 'Please sign in to continue.']);
     }
     if (!empty($user['__expired'])) {
-        jsonOut(401, ['error' => 'Your session expired after 10 minutes of inactivity. Please sign in again.', 'sessionExpired' => true]);
+        jsonOut(401, ['error' => 'Your session expired after 20 minutes of inactivity. Please sign in again.', 'sessionExpired' => true]);
     }
     return $user;
 }
@@ -165,7 +169,7 @@ function getAuthenticatedAdmin(PDO $pdo, array $config): ?array
         return null;
     }
     $stmt = $pdo->prepare(
-        "SELECT s.id AS sid, s.expires_at, a.id, a.name, a.email, a.role
+        "SELECT s.id AS sid, s.expires_at, a.id, a.name, a.email, a.role, COALESCE(a.totp_enabled, 0) AS totp_enabled
          FROM sessions s JOIN admin_users a ON a.id = s.subject_id
          WHERE s.id = ? AND s.subject_type = 'admin'"
     );
@@ -192,6 +196,196 @@ function requireAdmin(PDO $pdo, array $config): array
         jsonOut(401, ['error' => 'Administrator session expired after 10 minutes of inactivity.', 'sessionExpired' => true]);
     }
     return $admin;
+}
+
+// --- RFC 6238 TOTP & Recovery Code Helpers ---
+function cbBase64UrlEncode(string $data): string
+{
+    return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+}
+
+function cbBase64UrlDecode(string $data): string|false
+{
+    $padded = strtr($data, '-_', '+/');
+    $rem = strlen($padded) % 4;
+    if ($rem > 0) {
+        $padded .= str_repeat('=', 4 - $rem);
+    }
+    return base64_decode($padded, true);
+}
+
+function cbGetSigningSecret(PDO $pdo, array $config): string
+{
+    $cfgKey = trim((string)($config['session_secret'] ?? $config['backup_encryption_key'] ?? ''));
+    if ($cfgKey !== '' && !str_starts_with($cfgKey, 'REPLACE_WITH')) {
+        return hash('sha256', 'cb_admin_2fa_hmac_' . $cfgKey, true);
+    }
+    $stmt = $pdo->prepare("SELECT setting_value FROM website_settings WHERE setting_key = 'internal_2fa_hmac_secret'");
+    $stmt->execute();
+    $existing = $stmt->fetchColumn();
+    if (is_string($existing) && strlen($existing) >= 32) {
+        return hash('sha256', $existing, true);
+    }
+    $generated = bin2hex(random_bytes(32));
+    $pdo->prepare("INSERT INTO website_settings (setting_key, setting_value) VALUES ('internal_2fa_hmac_secret', ?) ON DUPLICATE KEY UPDATE setting_value = setting_value")
+        ->execute([$generated]);
+    return hash('sha256', $generated, true);
+}
+
+function cbCreateSignedPayload(PDO $pdo, array $config, array $payload, int $ttlSeconds): string
+{
+    $payload['exp'] = (time() + $ttlSeconds) * 1000;
+    $encoded = cbBase64UrlEncode((string)json_encode($payload, JSON_UNESCAPED_SLASHES));
+    $sig = cbBase64UrlEncode(hash_hmac('sha256', $encoded, cbGetSigningSecret($pdo, $config), true));
+    return "{$encoded}.{$sig}";
+}
+
+function cbVerifySignedPayload(PDO $pdo, array $config, string $token): ?array
+{
+    $parts = explode('.', $token);
+    if (count($parts) !== 2) {
+        return null;
+    }
+    [$encoded, $sig] = $parts;
+    $expected = cbBase64UrlEncode(hash_hmac('sha256', $encoded, cbGetSigningSecret($pdo, $config), true));
+    if (!hash_equals($expected, $sig)) {
+        return null;
+    }
+    $raw = cbBase64UrlDecode($encoded);
+    if ($raw === false) {
+        return null;
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded) || empty($decoded['exp']) || (int)$decoded['exp'] <= time() * 1000) {
+        return null;
+    }
+    return $decoded;
+}
+
+function cbBase32Encode(string $bytes): string
+{
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bits = 0;
+    $val = 0;
+    $out = '';
+    $len = strlen($bytes);
+    for ($i = 0; $i < $len; $i++) {
+        $val = ($val << 8) | ord($bytes[$i]);
+        $bits += 8;
+        while ($bits >= 5) {
+            $out .= $alphabet[($val >> ($bits - 5)) & 31];
+            $bits -= 5;
+        }
+    }
+    if ($bits > 0) {
+        $out .= $alphabet[($val << (5 - $bits)) & 31];
+    }
+    return $out;
+}
+
+function cbBase32Decode(string $input): ?string
+{
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $clean = preg_replace('/[\s=-]+/', '', strtoupper($input)) ?? '';
+    $bits = 0;
+    $val = 0;
+    $out = '';
+    $len = strlen($clean);
+    for ($i = 0; $i < $len; $i++) {
+        $idx = strpos($alphabet, $clean[$i]);
+        if ($idx === false) {
+            return null;
+        }
+        $val = ($val << 5) | $idx;
+        $bits += 5;
+        if ($bits >= 8) {
+            $out .= chr(($val >> ($bits - 8)) & 255);
+            $bits -= 8;
+        }
+    }
+    return $out;
+}
+
+function cbVerifyTotpCode(string $secretBase32, string $candidateCode, int $window = 1): bool
+{
+    $cleaned = preg_replace('/\s+/', '', $candidateCode) ?? '';
+    if (preg_match('/^\d{6}$/', $cleaned) !== 1) {
+        return false;
+    }
+    $key = cbBase32Decode($secretBase32);
+    if ($key === null || strlen($key) < 10) {
+        return false;
+    }
+    $baseCounter = intdiv(time(), 30);
+    for ($offset = -$window; $offset <= $window; $offset++) {
+        $step = $baseCounter + $offset;
+        if ($step < 0) {
+            continue;
+        }
+        $high = ($step >> 32) & 0xFFFFFFFF;
+        $low = $step & 0xFFFFFFFF;
+        $counterBytes = pack('NN', $high, $low);
+        $hmac = hash_hmac('sha1', $counterBytes, $key, true);
+        $off = ord($hmac[19]) & 0x0F;
+        $bin =
+            ((ord($hmac[$off]) & 0x7F) << 24) |
+            ((ord($hmac[$off + 1]) & 0xFF) << 16) |
+            ((ord($hmac[$off + 2]) & 0xFF) << 8) |
+            (ord($hmac[$off + 3]) & 0xFF);
+        $expected = str_pad((string)($bin % 1000000), 6, '0', STR_PAD_LEFT);
+        if (hash_equals($expected, $cleaned)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function cbGenerateRecoveryCodes(int $count = 8): array
+{
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    $plaintext = [];
+    $hashes = [];
+    for ($i = 0; $i < $count; $i++) {
+        $bytes = random_bytes(8);
+        $raw = '';
+        for ($j = 0; $j < 8; $j++) {
+            $raw .= $alphabet[ord($bytes[$j]) % strlen($alphabet)];
+        }
+        $formatted = substr($raw, 0, 4) . '-' . substr($raw, 4, 4);
+        $plaintext[] = $formatted;
+        $hashes[] = hash('sha256', str_replace('-', '', $formatted));
+    }
+    return ['plaintext' => $plaintext, 'hashes' => $hashes];
+}
+
+function cbParseRecoveryHashes(?string $json): array
+{
+    if (!$json) return [];
+    $dec = json_decode($json, true);
+    if (!is_array($dec)) return [];
+    return array_values(array_filter($dec, fn($x) => is_string($x)));
+}
+
+function cbVerifyAndConsumeRecoveryCode(?string $storedJson, string $candidateCode): array
+{
+    $hashes = cbParseRecoveryHashes($storedJson);
+    $normalized = preg_replace('/[^A-Z0-9]/', '', strtoupper($candidateCode)) ?? '';
+    if (strlen($normalized) < 6 || count($hashes) === 0) {
+        return ['valid' => false, 'remainingHashesJson' => json_encode($hashes), 'remainingCount' => count($hashes)];
+    }
+    $candHash = hash('sha256', $normalized);
+    $matchedIdx = -1;
+    foreach ($hashes as $idx => $target) {
+        if (hash_equals($target, $candHash)) {
+            $matchedIdx = $idx;
+            break;
+        }
+    }
+    if ($matchedIdx === -1) {
+        return ['valid' => false, 'remainingHashesJson' => json_encode($hashes), 'remainingCount' => count($hashes)];
+    }
+    array_splice($hashes, $matchedIdx, 1);
+    return ['valid' => true, 'remainingHashesJson' => json_encode($hashes), 'remainingCount' => count($hashes)];
 }
 
 function getSettingsMap(PDO $pdo): array
@@ -339,7 +533,7 @@ if ($route === 'contact' && $method === 'POST') {
     jsonOut(201, ['ok' => true, 'message' => 'Your message has been received by CreateBio support.']);
 }
 
-// 3. User Authentication (10-Minute Session Management)
+// 3. User Authentication (20-Minute Session Management)
 if ($route === 'auth/register' && $method === 'POST') {
     verifyCsrf();
     $body = getJsonBody();
@@ -374,7 +568,7 @@ if ($route === 'auth/register' && $method === 'POST') {
             'ai_credits_limit' => (int)($s['free_ai_limit'] ?? 5),
         ],
         'sessionExpiresAt' => $expiresAt,
-        'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS,
+        'sessionTimeoutSeconds' => USER_SESSION_TIMEOUT_SECONDS,
     ]);
 }
 
@@ -405,7 +599,7 @@ if ($route === 'auth/login' && $method === 'POST') {
             'ai_credits_limit' => $limit,
         ],
         'sessionExpiresAt' => $expiresAt,
-        'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS,
+        'sessionTimeoutSeconds' => USER_SESSION_TIMEOUT_SECONDS,
     ]);
 }
 
@@ -440,7 +634,7 @@ if ($route === 'auth/me' && $method === 'GET') {
             'ai_credits_limit' => $limit,
         ],
         'sessionExpiresAt' => $u['expires_at'],
-        'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS,
+        'sessionTimeoutSeconds' => USER_SESSION_TIMEOUT_SECONDS,
     ]);
 }
 
@@ -448,11 +642,11 @@ if ($route === 'auth/session-ping' && $method === 'POST') {
     verifyCsrf();
     $u = requireUser($pdo, $config);
     $cookieName = $config['session_name'] ?? 'cb_session';
-    $expiresAt = refreshDbSession($pdo, (string)$u['sid'], $cookieName, $config);
+    $expiresAt = refreshDbSession($pdo, (string)$u['sid'], $cookieName, $config, 'user');
     jsonOut(200, [
         'ok' => true,
         'sessionExpiresAt' => $expiresAt,
-        'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS,
+        'sessionTimeoutSeconds' => USER_SESSION_TIMEOUT_SECONDS,
     ]);
 }
 
@@ -784,7 +978,7 @@ if ($route === 'payments/history' && $method === 'GET') {
     jsonOut(200, ['payments' => $stmt->fetchAll()]);
 }
 
-// 8. Admin Auth (10-Minute Timeout)
+// 8. Admin Auth (10-Minute Timeout & RFC 6238 2FA)
 if ($route === 'admin/status' && $method === 'GET') {
     $c = (int)$pdo->query('SELECT COUNT(*) FROM admin_users')->fetchColumn();
     jsonOut(200, ['needsSetup' => $c === 0]);
@@ -807,7 +1001,11 @@ if ($route === 'admin/bootstrap' && $method === 'POST') {
         ->execute([$name, $email, $hash]);
     $aid = (int)$pdo->lastInsertId();
     $expiresAt = createDbSession($pdo, $aid, 'admin', $config);
-    jsonOut(201, ['admin' => ['id' => $aid, 'name' => $name, 'email' => $email, 'role' => 'super_admin'], 'sessionExpiresAt' => $expiresAt, 'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS]);
+    jsonOut(201, [
+        'admin' => ['id' => $aid, 'name' => $name, 'email' => $email, 'role' => 'super_admin', 'twoFactorEnabled' => false],
+        'sessionExpiresAt' => $expiresAt,
+        'sessionTimeoutSeconds' => ADMIN_SESSION_TIMEOUT_SECONDS,
+    ]);
 }
 
 if ($route === 'admin/login' && $method === 'POST') {
@@ -815,17 +1013,80 @@ if ($route === 'admin/login' && $method === 'POST') {
     $body = getJsonBody();
     $email = strtolower(trim((string)($body['email'] ?? '')));
     $password = (string)($body['password'] ?? '');
-    $stmt = $pdo->prepare('SELECT id, name, email, password_hash, role FROM admin_users WHERE email = ?');
+    $stmt = $pdo->prepare('SELECT id, name, email, password_hash, role, totp_secret, COALESCE(totp_enabled, 0) AS totp_enabled FROM admin_users WHERE email = ?');
     $stmt->execute([$email]);
     $admin = $stmt->fetch();
     if (!$admin || !password_verify($password, $admin['password_hash'])) {
         jsonOut(401, ['error' => 'Invalid administrator credentials.']);
     }
+
+    if (!empty($admin['totp_enabled']) && !empty($admin['totp_secret'])) {
+        $challengeToken = cbCreateSignedPayload($pdo, $config, [
+            'kind' => 'admin_2fa_challenge',
+            'adminId' => (int)$admin['id'],
+        ], 300);
+        logActivity($pdo, (int)$admin['id'], 'admin', 'admin_2fa_challenge', 'Password verified; awaiting 2FA code');
+        jsonOut(200, [
+            'requires2FA' => true,
+            'challengeToken' => $challengeToken,
+            'admin' => ['name' => $admin['name'], 'email' => $admin['email']],
+        ]);
+    }
+
     $expiresAt = createDbSession($pdo, (int)$admin['id'], 'admin', $config);
     jsonOut(200, [
-        'admin' => ['id' => (int)$admin['id'], 'name' => $admin['name'], 'email' => $admin['email'], 'role' => $admin['role']],
+        'requires2FA' => false,
+        'admin' => ['id' => (int)$admin['id'], 'name' => $admin['name'], 'email' => $admin['email'], 'role' => $admin['role'], 'twoFactorEnabled' => false],
         'sessionExpiresAt' => $expiresAt,
-        'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS,
+        'sessionTimeoutSeconds' => ADMIN_SESSION_TIMEOUT_SECONDS,
+    ]);
+}
+
+if ($route === 'admin/login/verify-2fa' && $method === 'POST') {
+    verifyCsrf();
+    $body = getJsonBody();
+    $challengeToken = (string)($body['challengeToken'] ?? '');
+    $code = trim((string)($body['code'] ?? ''));
+    if ($challengeToken === '' || $code === '') {
+        jsonOut(400, ['error' => 'Verification challenge and 2FA code are required.']);
+    }
+
+    $payload = cbVerifySignedPayload($pdo, $config, $challengeToken);
+    if (!$payload || ($payload['kind'] ?? '') !== 'admin_2fa_challenge' || empty($payload['adminId'])) {
+        jsonOut(401, ['error' => '2FA login challenge expired or invalid. Please sign in with your password again.']);
+    }
+
+    $stmt = $pdo->prepare('SELECT id, name, email, role, totp_secret, COALESCE(totp_enabled, 0) AS totp_enabled, totp_backup_codes FROM admin_users WHERE id = ?');
+    $stmt->execute([(int)$payload['adminId']]);
+    $admin = $stmt->fetch();
+    if (!$admin || empty($admin['totp_enabled']) || empty($admin['totp_secret'])) {
+        jsonOut(401, ['error' => 'Administrator 2FA configuration not found.']);
+    }
+
+    $verifiedMethod = null;
+    if (cbVerifyTotpCode((string)$admin['totp_secret'], $code, 1)) {
+        $verifiedMethod = 'totp';
+    } else {
+        $rec = cbVerifyAndConsumeRecoveryCode($admin['totp_backup_codes'] ?? null, $code);
+        if (!empty($rec['valid'])) {
+            $verifiedMethod = 'recovery';
+            $pdo->prepare('UPDATE admin_users SET totp_backup_codes = ? WHERE id = ?')
+                ->execute([$rec['remainingHashesJson'], (int)$admin['id']]);
+        }
+    }
+
+    if ($verifiedMethod === null) {
+        logActivity($pdo, (int)$admin['id'], 'admin', 'admin_2fa_failed', 'Invalid 2FA authenticator or recovery code');
+        jsonOut(401, ['error' => 'Invalid 2FA authenticator or recovery code.']);
+    }
+
+    $expiresAt = createDbSession($pdo, (int)$admin['id'], 'admin', $config);
+    logActivity($pdo, (int)$admin['id'], 'admin', 'admin_login_2fa', "Signed in with 2FA ({$verifiedMethod})");
+    jsonOut(200, [
+        'admin' => ['id' => (int)$admin['id'], 'name' => $admin['name'], 'email' => $admin['email'], 'role' => $admin['role'], 'twoFactorEnabled' => true],
+        'usedRecoveryCode' => $verifiedMethod === 'recovery',
+        'sessionExpiresAt' => $expiresAt,
+        'sessionTimeoutSeconds' => ADMIN_SESSION_TIMEOUT_SECONDS,
     ]);
 }
 
@@ -843,17 +1104,129 @@ if ($route === 'admin/logout' && $method === 'POST') {
 if ($route === 'admin/me' && $method === 'GET') {
     $a = requireAdmin($pdo, $config);
     jsonOut(200, [
-        'admin' => ['id' => (int)$a['id'], 'name' => $a['name'], 'email' => $a['email'], 'role' => $a['role']],
+        'admin' => ['id' => (int)$a['id'], 'name' => $a['name'], 'email' => $a['email'], 'role' => $a['role'], 'twoFactorEnabled' => !empty($a['totp_enabled'])],
         'sessionExpiresAt' => $a['expires_at'],
-        'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS,
+        'sessionTimeoutSeconds' => ADMIN_SESSION_TIMEOUT_SECONDS,
     ]);
 }
 
 if ($route === 'admin/session-ping' && $method === 'POST') {
     verifyCsrf();
     $a = requireAdmin($pdo, $config);
-    $expiresAt = refreshDbSession($pdo, (string)$a['sid'], $config['admin_session_name'] ?? 'cb_admin_session', $config);
-    jsonOut(200, ['ok' => true, 'sessionExpiresAt' => $expiresAt, 'sessionTimeoutSeconds' => SESSION_TIMEOUT_SECONDS]);
+    $expiresAt = refreshDbSession($pdo, (string)$a['sid'], $config['admin_session_name'] ?? 'cb_admin_session', $config, 'admin');
+    jsonOut(200, ['ok' => true, 'sessionExpiresAt' => $expiresAt, 'sessionTimeoutSeconds' => ADMIN_SESSION_TIMEOUT_SECONDS]);
+}
+
+if ($route === 'admin/2fa/status' && $method === 'GET') {
+    $a = requireAdmin($pdo, $config);
+    $stmt = $pdo->prepare('SELECT COALESCE(totp_enabled, 0) AS totp_enabled, totp_backup_codes FROM admin_users WHERE id = ?');
+    $stmt->execute([(int)$a['id']]);
+    $row = $stmt->fetch();
+    jsonOut(200, [
+        'enabled' => !empty($row['totp_enabled']),
+        'recoveryCodesRemaining' => count(cbParseRecoveryHashes($row['totp_backup_codes'] ?? null)),
+    ]);
+}
+
+if ($route === 'admin/2fa/setup' && $method === 'POST') {
+    verifyCsrf();
+    $a = requireAdmin($pdo, $config);
+    $secret = cbBase32Encode(random_bytes(20));
+    $issuer = 'CreateBio Admin';
+    $otpauthUri = 'otpauth://totp/' . rawurlencode("{$issuer}:{$a['email']}") . '?secret=' . rawurlencode($secret) . '&issuer=' . rawurlencode($issuer) . '&algorithm=SHA1&digits=6&period=30';
+    $setupToken = cbCreateSignedPayload($pdo, $config, [
+        'kind' => 'admin_2fa_setup',
+        'adminId' => (int)$a['id'],
+        'secret' => $secret,
+    ], 900);
+    jsonOut(200, ['secret' => $secret, 'otpauthUri' => $otpauthUri, 'setupToken' => $setupToken, 'issuer' => $issuer]);
+}
+
+if ($route === 'admin/2fa/enable' && $method === 'POST') {
+    verifyCsrf();
+    $a = requireAdmin($pdo, $config);
+    $body = getJsonBody();
+    $setupToken = (string)($body['setupToken'] ?? '');
+    $code = trim((string)($body['code'] ?? ''));
+    $currentPassword = (string)($body['currentPassword'] ?? '');
+    if ($setupToken === '' || $code === '' || $currentPassword === '') {
+        jsonOut(400, ['error' => 'Current admin password, setup token, and 6-digit authenticator code are required.']);
+    }
+
+    $stmt = $pdo->prepare('SELECT id, password_hash FROM admin_users WHERE id = ?');
+    $stmt->execute([(int)$a['id']]);
+    $adminRow = $stmt->fetch();
+    if (!$adminRow || !password_verify($currentPassword, $adminRow['password_hash'])) {
+        jsonOut(401, ['error' => 'Current administrator password is incorrect.']);
+    }
+
+    $setupPayload = cbVerifySignedPayload($pdo, $config, $setupToken);
+    if (!$setupPayload || ($setupPayload['kind'] ?? '') !== 'admin_2fa_setup' || (int)($setupPayload['adminId'] ?? 0) !== (int)$a['id'] || empty($setupPayload['secret'])) {
+        jsonOut(400, ['error' => '2FA setup session expired or invalid. Please click Begin Authenticator 2FA Setup again.']);
+    }
+
+    if (!cbVerifyTotpCode((string)$setupPayload['secret'], $code, 1)) {
+        jsonOut(400, ['error' => 'The 6-digit authenticator code did not match. Verify your device clock and try again.']);
+    }
+
+    $codes = cbGenerateRecoveryCodes(8);
+    $pdo->prepare('UPDATE admin_users SET totp_secret = ?, totp_enabled = 1, totp_backup_codes = ? WHERE id = ?')
+        ->execute([$setupPayload['secret'], json_encode($codes['hashes']), (int)$a['id']]);
+    logActivity($pdo, (int)$a['id'], 'admin', 'admin_2fa_enabled', 'Administrator enabled TOTP 2FA');
+    jsonOut(200, ['ok' => true, 'enabled' => true, 'recoveryCodes' => $codes['plaintext'], 'recoveryCodesRemaining' => count($codes['plaintext'])]);
+}
+
+if ($route === 'admin/2fa/regenerate-recovery-codes' && $method === 'POST') {
+    verifyCsrf();
+    $a = requireAdmin($pdo, $config);
+    $body = getJsonBody();
+    $code = trim((string)($body['code'] ?? ''));
+    $stmt = $pdo->prepare('SELECT COALESCE(totp_enabled, 0) AS totp_enabled, totp_secret FROM admin_users WHERE id = ?');
+    $stmt->execute([(int)$a['id']]);
+    $row = $stmt->fetch();
+    if (empty($row['totp_enabled']) || empty($row['totp_secret'])) {
+        jsonOut(400, ['error' => 'Two-factor authentication is not currently enabled.']);
+    }
+    if (!cbVerifyTotpCode((string)$row['totp_secret'], $code, 1)) {
+        jsonOut(401, ['error' => 'Valid 6-digit authenticator code required.']);
+    }
+    $codes = cbGenerateRecoveryCodes(8);
+    $pdo->prepare('UPDATE admin_users SET totp_backup_codes = ? WHERE id = ?')
+        ->execute([json_encode($codes['hashes']), (int)$a['id']]);
+    logActivity($pdo, (int)$a['id'], 'admin', 'admin_2fa_recovery_regenerated', 'Regenerated admin 2FA recovery codes');
+    jsonOut(200, ['ok' => true, 'recoveryCodes' => $codes['plaintext'], 'recoveryCodesRemaining' => count($codes['plaintext'])]);
+}
+
+if ($route === 'admin/2fa/disable' && $method === 'POST') {
+    verifyCsrf();
+    $a = requireAdmin($pdo, $config);
+    $body = getJsonBody();
+    $currentPassword = (string)($body['currentPassword'] ?? '');
+    $code = trim((string)($body['code'] ?? ''));
+    if ($currentPassword === '' || $code === '') {
+        jsonOut(400, ['error' => 'Current admin password and 2FA code (or recovery code) are required to disable 2FA.']);
+    }
+    $stmt = $pdo->prepare('SELECT id, password_hash, COALESCE(totp_enabled, 0) AS totp_enabled, totp_secret, totp_backup_codes FROM admin_users WHERE id = ?');
+    $stmt->execute([(int)$a['id']]);
+    $row = $stmt->fetch();
+    if (!$row || !password_verify($currentPassword, $row['password_hash'])) {
+        jsonOut(401, ['error' => 'Current administrator password is incorrect.']);
+    }
+    if (empty($row['totp_enabled']) || empty($row['totp_secret'])) {
+        jsonOut(400, ['error' => 'Two-factor authentication is already disabled.']);
+    }
+    $valid = cbVerifyTotpCode((string)$row['totp_secret'], $code, 1);
+    if (!$valid) {
+        $rec = cbVerifyAndConsumeRecoveryCode($row['totp_backup_codes'] ?? null, $code);
+        $valid = !empty($rec['valid']);
+    }
+    if (!$valid) {
+        jsonOut(401, ['error' => 'Invalid authenticator or recovery code.']);
+    }
+    $pdo->prepare('UPDATE admin_users SET totp_enabled = 0, totp_secret = NULL, totp_backup_codes = NULL WHERE id = ?')
+        ->execute([(int)$a['id']]);
+    logActivity($pdo, (int)$a['id'], 'admin', 'admin_2fa_disabled', 'Administrator disabled TOTP 2FA');
+    jsonOut(200, ['ok' => true, 'enabled' => false]);
 }
 
 // 9. Admin Dashboard & Multi-Functional Management

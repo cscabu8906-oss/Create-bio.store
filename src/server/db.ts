@@ -211,6 +211,9 @@ async function initMysqlTables(): Promise<void> {
       email VARCHAR(160) NOT NULL,
       password_hash VARCHAR(255) NOT NULL,
       role VARCHAR(40) NOT NULL DEFAULT 'super_admin',
+      totp_secret VARCHAR(128) NULL DEFAULT NULL,
+      totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      totp_backup_codes TEXT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
@@ -671,12 +674,46 @@ function initSqliteTables(): void {
   `);
 }
 
+async function ensureAdminTwoFactorColumns(): Promise<void> {
+  if (useMysql) {
+    const existingRows = await dbAll<{ COLUMN_NAME: string }>(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'admin_users'`,
+      [mysqlDatabase]
+    );
+    const cols = new Set(existingRows.map((r) => r.COLUMN_NAME.toLowerCase()));
+    if (!cols.has('totp_secret')) {
+      await dbRun('ALTER TABLE admin_users ADD COLUMN totp_secret VARCHAR(128) NULL DEFAULT NULL AFTER role');
+    }
+    if (!cols.has('totp_enabled')) {
+      await dbRun('ALTER TABLE admin_users ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER totp_secret');
+    }
+    if (!cols.has('totp_backup_codes')) {
+      await dbRun('ALTER TABLE admin_users ADD COLUMN totp_backup_codes TEXT NULL AFTER totp_enabled');
+    }
+  } else {
+    const db = ensureSqlite();
+    const info = db.pragma('table_info(admin_users)') as Array<{ name: string }>;
+    const cols = new Set(info.map((c) => c.name.toLowerCase()));
+    if (!cols.has('totp_secret')) {
+      db.exec('ALTER TABLE admin_users ADD COLUMN totp_secret TEXT');
+    }
+    if (!cols.has('totp_enabled')) {
+      db.exec('ALTER TABLE admin_users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!cols.has('totp_backup_codes')) {
+      db.exec('ALTER TABLE admin_users ADD COLUMN totp_backup_codes TEXT');
+    }
+  }
+}
+
 export async function initDatabase(): Promise<void> {
   if (useMysql) {
     await initMysqlTables();
   } else {
     initSqliteTables();
   }
+  await ensureAdminTwoFactorColumns();
 
   // Non-destructive seeding (only when empty)
   const tplCount = await dbGet<{ c: number }>('SELECT COUNT(*) as c FROM templates');

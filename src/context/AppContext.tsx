@@ -10,11 +10,13 @@ import type {
   UserProfile,
 } from '../types/biodata';
 
-export const SESSION_TIMEOUT_SECONDS = 10 * 60; // 10 minutes
+export const USER_SESSION_TIMEOUT_SECONDS = 20 * 60; // 20 minutes
+export const ADMIN_SESSION_TIMEOUT_SECONDS = 10 * 60; // 10 minutes
+export const SESSION_TIMEOUT_SECONDS = USER_SESSION_TIMEOUT_SECONDS;
 const SESSION_PING_INTERVAL_MS = 30 * 1000; // Refresh server session at most once every 30s on active interaction
 
-export function formatSessionCountdown(seconds: number | null): string {
-  if (seconds === null) return '10:00';
+export function formatSessionCountdown(seconds: number | null, defaultMinutes = 20): string {
+  if (seconds === null) return `${String(defaultMinutes).padStart(2, '0')}:00`;
   const clamped = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
@@ -45,6 +47,7 @@ interface AdminProfile {
   name: string;
   email: string;
   role: string;
+  twoFactorEnabled?: boolean;
 }
 
 interface AppContextValue {
@@ -223,7 +226,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.user) {
         const exp =
           res.sessionExpiresAt ||
-          new Date(Date.now() + SESSION_TIMEOUT_SECONDS * 1000).toISOString();
+          new Date(Date.now() + USER_SESSION_TIMEOUT_SECONDS * 1000).toISOString();
         setUserExpiresAt(exp);
         setUserSecondsLeft(computeSecondsLeft(exp));
         setUserTimedOut(false);
@@ -252,7 +255,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAdmin(res.admin);
       const exp =
         res.sessionExpiresAt ||
-        new Date(Date.now() + SESSION_TIMEOUT_SECONDS * 1000).toISOString();
+        new Date(Date.now() + ADMIN_SESSION_TIMEOUT_SECONDS * 1000).toISOString();
       setAdminExpiresAt(exp);
       setAdminSecondsLeft(computeSecondsLeft(exp));
       setAdminTimedOut(false);
@@ -417,7 +420,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [user, admin, keepUserSessionAlive, keepAdminSessionAlive]);
 
-  // 1-second countdown ticker + tab visibility check for exact 10-minute auto-logout
+  // 1-second countdown ticker + tab visibility check for exact 20m user / 10m admin auto-logout
   useEffect(() => {
     if (!userExpiresAt && !adminExpiresAt) return;
 

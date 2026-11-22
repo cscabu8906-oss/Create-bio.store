@@ -216,29 +216,38 @@ export const JobBiodataRenderer: React.FC<JobRendererProps> = ({
       className={`print-only-sheet relative w-[794px] min-h-[1123px] mx-auto bg-white shadow-md p-11 flex flex-col justify-between ${bodyFontClass}`}
       style={{ color: theme.text }}
     >
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         {/* Top Executive Header */}
         <header
           className="flex items-start justify-between gap-6 pb-5"
           style={{ borderBottom: `2px solid ${theme.primary}` }}
         >
-          <div className="space-y-1.5 flex-1">
+          <div className="flex flex-col gap-1.5 flex-1 min-w-0">
             <p
               className="text-[11px] font-semibold uppercase tracking-[0.2em]"
-              style={{ color: theme.accent }}
+              style={{ color: theme.accent, margin: 0, lineHeight: 1.4 }}
             >
               {heading}
             </p>
-            <h1 className="text-3xl font-bold tracking-tight" style={{ color: theme.primary }}>
+            <h1
+              className="text-3xl font-bold tracking-tight break-words"
+              style={{ color: theme.primary, margin: 0, lineHeight: 1.2 }}
+            >
               {data.fullName || 'Candidate Full Name'}
             </h1>
             {data.targetRole && (
-              <p className="text-sm font-semibold" style={{ color: theme.muted }}>
+              <p
+                className="text-sm font-semibold break-words"
+                style={{ color: theme.muted, margin: 0, lineHeight: 1.4 }}
+              >
                 {data.targetRole}
               </p>
             )}
             {contactLine.length > 0 && (
-              <p className="text-xs pt-1 leading-relaxed" style={{ color: theme.muted }}>
+              <p
+                className="text-xs pt-1 leading-relaxed break-words"
+                style={{ color: theme.muted, margin: 0 }}
+              >
                 {contactLine.join('  ·  ')}
               </p>
             )}
@@ -449,34 +458,48 @@ export const JobBiodataRenderer: React.FC<JobRendererProps> = ({
       {data.includeDeclaration && (
         <footer className="pt-6 mt-6" style={{ borderTop: `1px solid ${theme.border}` }}>
           <h2
-            className="text-[11px] font-bold uppercase tracking-wider mb-1"
-            style={{ color: theme.primary }}
+            className="text-[11px] font-bold uppercase tracking-wider mb-1.5"
+            style={{ color: theme.primary, margin: '0 0 6px 0', lineHeight: 1.4 }}
           >
             {L.declaration}
           </h2>
-          <p className="text-[11.5px] leading-relaxed" style={{ color: theme.muted }}>
+          <p
+            className="text-[11.5px] leading-relaxed"
+            style={{ color: theme.muted, margin: 0, lineHeight: 1.55 }}
+          >
             {data.declarationText}
           </p>
-          <div className="flex items-end justify-between pt-6 text-xs">
-            <div className="space-y-1" style={{ color: theme.muted }}>
-              <p>
+          <div className="flex items-end justify-between gap-8 pt-7 text-xs">
+            <div className="flex flex-col gap-2 min-w-0" style={{ color: theme.muted }}>
+              <p className="break-words" style={{ margin: 0, lineHeight: 1.45 }}>
                 {L.place}:{' '}
                 <span className="font-medium" style={{ color: theme.text }}>
                   {data.declarationPlace || data.city || '__________________'}
                 </span>
               </p>
-              <p>
+              <p style={{ margin: 0, lineHeight: 1.45 }}>
                 {L.date}:{' '}
                 <span className="font-medium tabular-nums" style={{ color: theme.text }}>
                   __________________
                 </span>
               </p>
             </div>
-            <div className="text-right space-y-1">
-              <p className="font-semibold" style={{ color: theme.primary }}>
+            <div className="flex flex-col items-end text-right shrink-0 gap-2 min-w-[180px] max-w-[320px]">
+              <p
+                className="font-semibold w-full text-right break-words whitespace-normal"
+                style={{ color: theme.primary, margin: 0, lineHeight: 1.5 }}
+              >
                 {data.fullName || '__________________'}
               </p>
-              <p className="text-[11px]" style={{ color: theme.muted }}>
+              <p
+                className="text-[11px] pt-1.5 min-w-[140px] text-right"
+                style={{
+                  color: theme.muted,
+                  margin: 0,
+                  lineHeight: 1.4,
+                  borderTop: `1px solid ${theme.border}`,
+                }}
+              >
                 ({L.signature})
               </p>
             </div>
