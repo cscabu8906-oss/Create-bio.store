@@ -25,7 +25,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '12mb' }));
+  app.use(express.json({ limit: '18mb' }));
   app.use(cookieParser());
 
   // Dynamic robots.txt (includes Content-Signal directive & AI crawler permissions)

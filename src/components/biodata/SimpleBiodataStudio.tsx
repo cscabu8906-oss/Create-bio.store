@@ -14,7 +14,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_BIODATA_CONTENT, SAMPLE_BIODATA_CONTENT } from '../../data/templates';
 import { apiRequest } from '../../lib/api';
-import { exportBiodataToPdf } from '../../lib/pdfExport';
+import { exportBiodataToPdf, persistExportedBiodataAndPdf } from '../../lib/pdfExport';
 import type { AiLanguage, BiodataContent } from '../../types/biodata';
 import { BiodataTemplateRenderer } from './BiodataTemplateRenderer';
 import { PhotoUploaderModal } from './PhotoUploaderModal';
@@ -376,12 +376,37 @@ export const SimpleBiodataStudio: React.FC = () => {
       return;
     }
     setErrorMessage('');
+    setStatusMessage('');
     setExporting(true);
     try {
-      await exportBiodataToPdf(
+      const pdfResult = await exportBiodataToPdf(
         'simple-biodata-print-target',
         data.personal.fullName || 'simple-biodata'
       );
+      if (user) {
+        const displayName = data.personal.fullName.trim() || 'Simple';
+        const persisted = await persistExportedBiodataAndPdf({
+          fileName: pdfResult.fileName,
+          pdfDataUrl: pdfResult.pdfDataUrl,
+          existingBiodataId: biodataId,
+          profilePayload: {
+            title: `${displayName} — ${PRESET_CONFIG[preset].label} Biodata`,
+            templateSlug,
+            language,
+            data,
+          },
+        });
+        if (persisted.savedBiodataId) {
+          setBiodataId(persisted.savedBiodataId);
+        }
+        setStatusMessage(
+          persisted.profileSaveError
+            ? 'PDF saved to Documents (profile quota full)'
+            : 'PDF downloaded & auto-saved to Dashboard'
+        );
+      } else {
+        setStatusMessage('PDF downloaded. Sign in to auto-save PDFs to your Dashboard.');
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to export PDF.');
     } finally {

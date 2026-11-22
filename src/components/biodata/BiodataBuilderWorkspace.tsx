@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { apiRequest } from '../../lib/api';
-import { exportBiodataToPdf } from '../../lib/pdfExport';
+import { exportBiodataToPdf, persistExportedBiodataAndPdf } from '../../lib/pdfExport';
 import type { AiLanguage, BiodataContent } from '../../types/biodata';
 import { AiWriterPanel } from './AiWriterPanel';
 import { BiodataTemplateRenderer } from './BiodataTemplateRenderer';
@@ -246,11 +246,36 @@ export const BiodataBuilderWorkspace: React.FC<BuilderWorkspaceProps> = ({
     }
     setExporting(true);
     setSaveError('');
+    setSaveMessage('');
     try {
-      await exportBiodataToPdf(
+      const pdfResult = await exportBiodataToPdf(
         'biodata-print-target',
         data.personal.fullName || 'marriage-biodata'
       );
+      if (user) {
+        const displayName = data.personal.fullName.trim() || 'My Biodata';
+        const persisted = await persistExportedBiodataAndPdf({
+          fileName: pdfResult.fileName,
+          pdfDataUrl: pdfResult.pdfDataUrl,
+          existingBiodataId: biodataId,
+          profilePayload: {
+            title: profileTitle.trim() || `${displayName} — Biodata`,
+            templateSlug,
+            language,
+            data,
+          },
+        });
+        if (persisted.savedBiodataId) {
+          setBiodataId(persisted.savedBiodataId);
+        }
+        setSaveMessage(
+          persisted.profileSaveError
+            ? 'PDF saved to Documents (profile quota full)'
+            : 'PDF downloaded & auto-saved to Dashboard'
+        );
+      } else {
+        setSaveMessage('PDF downloaded. Sign in to auto-save PDFs to your Dashboard.');
+      }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to generate PDF.');
     } finally {

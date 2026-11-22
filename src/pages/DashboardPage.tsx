@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Clock, ExternalLink, FileText, LogOut, Plus, Trash2, Upload } from 'lucide-react';
+import { Clock, Download, ExternalLink, FileText, LogOut, Plus, Trash2, Upload } from 'lucide-react';
 import { formatSessionCountdown, useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
 import { SeoHead } from '../components/layout/SeoHead';
@@ -248,8 +248,14 @@ export const DashboardPage: React.FC = () => {
                 e.target.value = '';
                 if (!f) return;
                 setFileError('');
-                if (f.size > 5 * 1024 * 1024) {
-                  setFileError('File size must be 5 MB or smaller.');
+                const isPdf = f.type === 'application/pdf';
+                const maxLimit = isPdf ? 10 * 1024 * 1024 : 3 * 1024 * 1024;
+                if (f.size > maxLimit) {
+                  setFileError(
+                    isPdf
+                      ? 'PDF document size must be 10 MB or smaller.'
+                      : 'Image size must be 3 MB or smaller.'
+                  );
                   return;
                 }
                 setFileUploading(true);
@@ -287,8 +293,8 @@ export const DashboardPage: React.FC = () => {
 
         {storedFiles.length === 0 ? (
           <div className="rounded-xl border border-[#EAE0E2] bg-[#FCF9F7] p-6 text-xs text-neutral-600">
-            No private photos or biodata documents uploaded yet. Cropped portrait photos from the
-            builder are automatically saved here when signed in.
+            No private photos or PDF documents saved yet. Portrait photos and exported PDF
+            biodatas are automatically saved here when signed in.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -312,6 +318,13 @@ export const DashboardPage: React.FC = () => {
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
                   >
                     <ExternalLink className="w-3 h-3" /> Open
+                  </a>
+                  <a
+                    href={`${f.url}?download=1`}
+                    download={f.original_name}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#EAE0E2] text-xs font-medium hover:bg-[#FCF9F7]"
+                  >
+                    <Download className="w-3 h-3" /> Download
                   </a>
                   <button
                     type="button"

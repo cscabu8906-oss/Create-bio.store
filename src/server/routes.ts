@@ -805,13 +805,14 @@ router.get(
       return res.status(404).json({ error: 'Stored file missing on disk.' });
     }
 
+    const forceDownload = req.query.download === '1' || req.query.download === 'true';
     res.setHeader('Content-Type', record.mime_type);
     res.setHeader('Content-Security-Policy', "default-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename="${record.original_name.replace(/"/g, '')}"`
+      `${forceDownload ? 'attachment' : 'inline'}; filename="${record.original_name.replace(/"/g, '')}"`
     );
     return res.sendFile(absPath);
   })

@@ -18,7 +18,7 @@ require_once dirname(__DIR__) . '/scripts/hostinger-backup-cron.php';
 
 const SESSION_TIMEOUT_SECONDS = 600; // 10 minutes exact parity with Node backend
 const PORTRAIT_MAX_BYTES = 3 * 1024 * 1024;
-const DOCUMENT_MAX_BYTES = 5 * 1024 * 1024;
+const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 
 $route = trim((string)($_GET['route'] ?? ''), '/');
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
@@ -564,10 +564,11 @@ if (preg_match('#^files/(\d+)$#', $route, $m)) {
         if (!$absPath || !str_starts_with($absPath, $uploadsDir . DIRECTORY_SEPARATOR) || !is_file($absPath)) {
             jsonOut(404, ['error' => 'Stored file missing on disk.']);
         }
+        $disp = (($_GET['download'] ?? '') === '1' || ($_GET['download'] ?? '') === 'true') ? 'attachment' : 'inline';
         header('Content-Type: ' . $file['mime_type']);
         header("Content-Security-Policy: default-src 'none'");
         header('Cache-Control: private, max-age=3600');
-        header('Content-Disposition: inline; filename="' . str_replace('"', '', $file['original_name']) . '"');
+        header('Content-Disposition: ' . $disp . '; filename="' . str_replace('"', '', $file['original_name']) . '"');
         readfile($absPath);
         exit;
     }

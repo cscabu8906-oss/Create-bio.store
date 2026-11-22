@@ -15,7 +15,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_BIODATA_CONTENT } from '../../data/templates';
 import { apiRequest } from '../../lib/api';
-import { exportBiodataToPdf } from '../../lib/pdfExport';
+import { exportBiodataToPdf, persistExportedBiodataAndPdf } from '../../lib/pdfExport';
 import type {
   AiLanguage,
   BiodataContent,
@@ -323,6 +323,46 @@ export const JobBiodataStudio: React.FC<JobBiodataStudioProps> = ({
     }
   };
 
+  const buildJobProfilePayload = () => {
+    const wrappedContent: BiodataContent = {
+      ...DEFAULT_BIODATA_CONTENT,
+      personal: {
+        ...DEFAULT_BIODATA_CONTENT.personal,
+        fullName: job.fullName,
+        gender: job.gender,
+        dateOfBirth: job.dateOfBirth,
+        age: job.age,
+        nationality: job.nationality,
+        maritalStatus: job.maritalStatus || '',
+        profilePhoto: job.profilePhoto,
+        documentTitle: job.documentTitle,
+      },
+      educationCareer: {
+        ...DEFAULT_BIODATA_CONTENT.educationCareer,
+        highestQualification: job.education[0]?.degree || '',
+        profession: job.targetRole,
+      },
+      contact: {
+        ...DEFAULT_BIODATA_CONTENT.contact,
+        mobileNumber: job.mobileNumber,
+        email: job.email,
+        city: job.city,
+        state: job.state,
+        country: job.country,
+        address: job.address,
+      },
+      jobProfile: job,
+    };
+
+    const safeName = job.fullName.trim() || 'Job Candidate';
+    return {
+      title: `${safeName} — ${job.targetRole.trim() || 'Job Biodata'}`,
+      templateSlug: 'modern-professional',
+      language,
+      data: wrappedContent,
+    };
+  };
+
   const handleSave = async () => {
     setErrorMessage('');
     setStatusMessage('');
@@ -336,42 +376,7 @@ export const JobBiodataStudio: React.FC<JobBiodataStudioProps> = ({
     }
     setSaving(true);
     try {
-      const wrappedContent: BiodataContent = {
-        ...DEFAULT_BIODATA_CONTENT,
-        personal: {
-          ...DEFAULT_BIODATA_CONTENT.personal,
-          fullName: job.fullName,
-          gender: job.gender,
-          dateOfBirth: job.dateOfBirth,
-          age: job.age,
-          nationality: job.nationality,
-          maritalStatus: job.maritalStatus || '',
-          profilePhoto: job.profilePhoto,
-          documentTitle: job.documentTitle,
-        },
-        educationCareer: {
-          ...DEFAULT_BIODATA_CONTENT.educationCareer,
-          highestQualification: job.education[0]?.degree || '',
-          profession: job.targetRole,
-        },
-        contact: {
-          ...DEFAULT_BIODATA_CONTENT.contact,
-          mobileNumber: job.mobileNumber,
-          email: job.email,
-          city: job.city,
-          state: job.state,
-          country: job.country,
-          address: job.address,
-        },
-        jobProfile: job,
-      };
-
-      const payload = {
-        title: `${job.fullName.trim()} — ${job.targetRole.trim() || 'Job Biodata'}`,
-        templateSlug: 'modern-professional',
-        language,
-        data: wrappedContent,
-      };
+      const payload = buildJobProfilePayload();
 
       if (biodataId) {
         await apiRequest(`/api/biodatas/${biodataId}`, {
@@ -395,12 +400,31 @@ export const JobBiodataStudio: React.FC<JobBiodataStudioProps> = ({
 
   const handleDownloadPdf = async () => {
     setErrorMessage('');
+    setStatusMessage('');
     setExporting(true);
     try {
-      await exportBiodataToPdf(
+      const pdfResult = await exportBiodataToPdf(
         'job-biodata-print-target',
         job.fullName ? `${job.fullName}-job-biodata` : 'job-biodata'
       );
+      if (user) {
+        const persisted = await persistExportedBiodataAndPdf({
+          fileName: pdfResult.fileName,
+          pdfDataUrl: pdfResult.pdfDataUrl,
+          existingBiodataId: biodataId,
+          profilePayload: buildJobProfilePayload(),
+        });
+        if (persisted.savedBiodataId) {
+          setBiodataId(persisted.savedBiodataId);
+        }
+        setStatusMessage(
+          persisted.profileSaveError
+            ? 'PDF saved to Documents (profile quota full)'
+            : 'PDF downloaded & auto-saved to Dashboard'
+        );
+      } else {
+        setStatusMessage('PDF downloaded. Sign in to auto-save PDFs to your Dashboard.');
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to export PDF.');
     } finally {

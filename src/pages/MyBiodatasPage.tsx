@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Clock, Download, Edit3, Plus, Trash2 } from 'lucide-react';
 import { formatSessionCountdown, useApp } from '../context/AppContext';
 import { apiRequest } from '../lib/api';
-import { exportBiodataToPdf } from '../lib/pdfExport';
+import { exportBiodataToPdf, persistExportedBiodataAndPdf } from '../lib/pdfExport';
 import { SeoHead } from '../components/layout/SeoHead';
 import { BiodataTemplateRenderer } from '../components/biodata/BiodataTemplateRenderer';
 import { JobBiodataRenderer } from '../components/biodata/JobBiodataRenderer';
@@ -16,6 +16,7 @@ export const MyBiodatasPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [exportTarget, setExportTarget] = useState<BiodataRecord | null>(null);
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
 
   const loadList = () => {
     setLoading(true);
@@ -43,10 +44,18 @@ export const MyBiodatasPage: React.FC = () => {
   };
 
   const handleQuickDownload = async (record: BiodataRecord) => {
+    setError('');
+    setStatusMessage('');
     setExportTarget(record);
     setTimeout(async () => {
       try {
-        await exportBiodataToPdf('my-biodatas-export-sheet', record.title);
+        const pdfResult = await exportBiodataToPdf('my-biodatas-export-sheet', record.title);
+        await persistExportedBiodataAndPdf({
+          fileName: pdfResult.fileName,
+          pdfDataUrl: pdfResult.pdfDataUrl,
+          existingBiodataId: record.id,
+        });
+        setStatusMessage(`PDF "${pdfResult.fileName}" downloaded & saved to your Dashboard documents.`);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to export PDF.');
       } finally {
@@ -110,6 +119,12 @@ export const MyBiodatasPage: React.FC = () => {
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
+        </div>
+      )}
+
+      {statusMessage && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {statusMessage}
         </div>
       )}
 

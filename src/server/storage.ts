@@ -21,7 +21,7 @@ export interface StoredFileRecord {
 }
 
 const PORTRAIT_MAX_BYTES = 3 * 1024 * 1024;
-const DOCUMENT_MAX_BYTES = 5 * 1024 * 1024;
+const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 
 export function getUploadsBaseDir(): string {
   const configured = (process.env.UPLOADS_DIR || '').trim();
@@ -101,7 +101,7 @@ export async function saveValidatedUserUpload(params: {
   const maxBytes = category === 'portrait' ? PORTRAIT_MAX_BYTES : DOCUMENT_MAX_BYTES;
 
   let rawBase64 = String(params.base64Payload || '').trim();
-  const dataUrlMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawBase64);
+  const dataUrlMatch = /^data:([^;,]+)(?:;[^,]+)*;base64,(.+)$/i.exec(rawBase64);
   if (dataUrlMatch) {
     rawBase64 = dataUrlMatch[2];
   }
@@ -139,6 +139,33 @@ export async function saveValidatedUserUpload(params: {
     throw new Error('Declared file type is not permitted.');
   }
 
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  const safeOriginal = sanitizeOriginalFilename(params.originalName);
+
+  // Deduplicate identical PDF documents for the same user if already saved and present on disk
+  if (category === 'document') {
+    const existingDoc = await dbGet<StoredFileRecord>(
+      `SELECT * FROM user_files WHERE user_id = ? AND file_category = 'document' AND sha256 = ? ORDER BY id DESC LIMIT 1`,
+      [params.userId, sha256]
+    );
+    if (existingDoc) {
+      try {
+        const existingAbs = resolveUploadPathSafely(existingDoc.storage_rel_path);
+        if (fs.existsSync(existingAbs)) {
+          if (params.biodataId && !existingDoc.biodata_id) {
+            await dbRun('UPDATE user_files SET biodata_id = ? WHERE id = ?', [
+              Number(params.biodataId),
+              existingDoc.id,
+            ]);
+          }
+          return existingDoc;
+        }
+      } catch {
+        // Proceed with fresh write if existing path failed validation
+      }
+    }
+  }
+
   const baseDir = getUploadsBaseDir();
   const userDirRel = path.join('users', String(params.userId));
   const userDirAbs = path.resolve(baseDir, userDirRel);
@@ -152,9 +179,6 @@ export async function saveValidatedUserUpload(params: {
   const absPath = resolveUploadPathSafely(relPath);
 
   fs.writeFileSync(absPath, buffer, { mode: 0o640 });
-
-  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-  const safeOriginal = sanitizeOriginalFilename(params.originalName);
 
   const inserted = await dbRun(
     `INSERT INTO user_files (

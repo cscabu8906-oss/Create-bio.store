@@ -38,6 +38,12 @@ const PNG_1X1 = Buffer.from(
 );
 const EXPECTED_PNG_SHA256 = crypto.createHash('sha256').update(PNG_1X1).digest('hex');
 
+const SAMPLE_PDF = Buffer.from(
+  '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
+  'utf8'
+);
+const EXPECTED_PDF_SHA256 = crypto.createHash('sha256').update(SAMPLE_PDF).digest('hex');
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -115,7 +121,7 @@ class CookieClient {
     } catch {
       json = null;
     }
-    return { status: res.status, ok: res.ok, json, buffer: buf };
+    return { status: res.status, ok: res.ok, headers: res.headers, json, buffer: buf };
   }
 }
 
@@ -266,7 +272,28 @@ async function main() {
     });
     assert.equal(bioRes.status, 201, `Biodata save failed: ${JSON.stringify(bioRes.json)}`);
     const biodataId = bioRes.json.biodata.id;
-    console.log('[2/8] Registered user, uploaded portrait, and saved biodata permanently.');
+
+    // Auto-save PDF document & confirm identical SHA-256 deduplication
+    const pdfUploadRes = await userClient.request('POST', '/api/files/upload', {
+      originalName: 'aarav-sen-createbio.pdf',
+      mimeType: 'application/pdf',
+      base64Data: `data:application/pdf;base64,${SAMPLE_PDF.toString('base64')}`,
+      category: 'document',
+      biodataId,
+    });
+    assert.equal(pdfUploadRes.status, 201, `PDF document auto-save failed: ${JSON.stringify(pdfUploadRes.json)}`);
+    const uploadedPdfId = pdfUploadRes.json.file.id;
+
+    const pdfDupRes = await userClient.request('POST', '/api/files/upload', {
+      originalName: 'aarav-sen-createbio.pdf',
+      mimeType: 'application/pdf',
+      base64Data: `data:application/pdf;filename=generated.pdf;base64,${SAMPLE_PDF.toString('base64')}`,
+      category: 'document',
+      biodataId,
+    });
+    assert.equal(pdfDupRes.status, 201);
+    assert.equal(pdfDupRes.json.file.id, uploadedPdfId, 'Unchanged PDF re-download must deduplicate cleanly');
+    console.log('[2/8] Registered user, uploaded portrait, saved biodata, and auto-saved PDF document.');
 
     // Step 3: Bootstrap Admin + Verify Overview + Create & Verify Encrypted Full Backup
     const adminClient = new CookieClient(baseUrl);
@@ -299,7 +326,7 @@ async function main() {
     const integrityV1 = await adminClient.request('POST', '/api/admin/integrity-check');
     assert.equal(integrityV1.status, 200);
     assert.equal(integrityV1.json.status, 'ok');
-    assert.deepEqual(integrityV1.json.counts, { users: 1, admins: 1, biodatas: 1, files: 1 });
+    assert.deepEqual(integrityV1.json.counts, { users: 1, admins: 1, biodatas: 1, files: 2 });
     console.log('[3/8] Admin bootstrapped, full encrypted backup created & verified.');
 
     // Step 4: Simulate Hostinger GitHub Deployment Replacement (Destroy V1, Boot Brand-New Clean V2 Checkout)
@@ -364,7 +391,16 @@ async function main() {
     assert.equal(fileFetch.status, 200, 'Uploaded portrait must still be served after deploy');
     const fetchedSha = crypto.createHash('sha256').update(fileFetch.buffer).digest('hex');
     assert.equal(fetchedSha, EXPECTED_PNG_SHA256, 'Uploaded portrait SHA-256 bytes must match exactly');
-    console.log('[5/8] Verified user login, biodata persistence, and exact portrait bytes survived deployment.');
+
+    const pdfFetch = await postUser.request('GET', `/api/files/${uploadedPdfId}?download=1`);
+    assert.equal(pdfFetch.status, 200, 'Auto-saved PDF must still be downloadable after deploy');
+    assert.ok(
+      String(pdfFetch.headers.get('content-disposition') || '').includes('attachment'),
+      '?download=1 must emit attachment Content-Disposition'
+    );
+    const fetchedPdfSha = crypto.createHash('sha256').update(pdfFetch.buffer).digest('hex');
+    assert.equal(fetchedPdfSha, EXPECTED_PDF_SHA256, 'Auto-saved PDF SHA-256 bytes must match exactly');
+    console.log('[5/8] Verified user login, biodata, portrait bytes, and auto-saved PDF survived deployment.');
 
     // Step 6: Verify Admin Login, Admin Status (needsSetup: false), Counts & Deployment History
     const statusV2 = await postUser.request('GET', '/api/admin/status');
@@ -383,7 +419,7 @@ async function main() {
     assert.equal(overviewRes.json.summary.totalUsers, 1);
     assert.equal(overviewRes.json.summary.totalAdmins, 1);
     assert.equal(overviewRes.json.summary.totalBiodatas, 1);
-    assert.equal(overviewRes.json.summary.totalFiles, 1);
+    assert.equal(overviewRes.json.summary.totalFiles, 2);
     assert.equal(overviewRes.json.deployments.length >= 2, true, 'Both v1 and v2 boots logged in deployment_logs');
     console.log('[6/8] Verified admin credentials, dashboard telemetry, and deployment_logs history.');
 
@@ -419,21 +455,31 @@ async function main() {
       const rUsers = restoredDb.prepare('SELECT email FROM users').all();
       const rAdmins = restoredDb.prepare('SELECT email FROM admin_users').all();
       const rBios = restoredDb.prepare('SELECT title FROM biodata_profiles').all();
-      const rFiles = restoredDb.prepare('SELECT storage_rel_path, sha256 FROM user_files').all();
+      const rFiles = restoredDb
+        .prepare('SELECT file_category, storage_rel_path, sha256 FROM user_files ORDER BY id ASC')
+        .all();
       assert.equal(rUsers.length, 1);
       assert.equal(rUsers[0].email, userEmail);
       assert.equal(rAdmins.length, 1);
       assert.equal(rAdmins[0].email, adminEmail);
       assert.equal(rBios.length, 1);
       assert.equal(rBios[0].title, 'Aarav Sen — Permanent Test Biodata');
-      assert.equal(rFiles.length, 1);
-      const extractedUpload = path.join(restoreExtractDir, 'uploads', rFiles[0].storage_rel_path);
-      assert.equal(fs.existsSync(extractedUpload), true, 'Uploaded photo must exist inside restored backup');
-      const extractedSha = crypto
-        .createHash('sha256')
-        .update(fs.readFileSync(extractedUpload))
-        .digest('hex');
-      assert.equal(extractedSha, EXPECTED_PNG_SHA256, 'Restored portrait bytes must match original SHA-256');
+      assert.equal(rFiles.length, 2);
+      const portraitRec = rFiles.find((f) => f.file_category === 'portrait');
+      const docRec = rFiles.find((f) => f.file_category === 'document');
+      assert.ok(portraitRec && docRec, 'Both portrait and PDF document records must restore cleanly');
+      const extractedPortrait = path.join(restoreExtractDir, 'uploads', portraitRec.storage_rel_path);
+      const extractedPdf = path.join(restoreExtractDir, 'uploads', docRec.storage_rel_path);
+      assert.equal(fs.existsSync(extractedPortrait), true, 'Uploaded photo must exist inside restored backup');
+      assert.equal(fs.existsSync(extractedPdf), true, 'Auto-saved PDF must exist inside restored backup');
+      assert.equal(
+        crypto.createHash('sha256').update(fs.readFileSync(extractedPortrait)).digest('hex'),
+        EXPECTED_PNG_SHA256
+      );
+      assert.equal(
+        crypto.createHash('sha256').update(fs.readFileSync(extractedPdf)).digest('hex'),
+        EXPECTED_PDF_SHA256
+      );
     } finally {
       restoredDb.close();
     }
